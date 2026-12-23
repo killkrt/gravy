@@ -14,7 +14,7 @@ Il pulsante con le barre, o il tasto I, sostituisce sottofondo ed effetti con un
 
 | Nella simulazione | Nel suono |
 | --- | --- |
-| corpo più massiccio | basso lungo, che pulsa di più quanto più pesa |
+| corpo più massiccio | basso lungo e sub-bass, che pulsano di più quanto più pesa |
 | stelle | accordi |
 | ogni corpo | una nuvola di granelli sonori che mormora sempre, e una frase tutta sua, di lunghezza diversa dalle altre |
 | massa | nota |
@@ -27,7 +27,7 @@ Il pulsante con le barre, o il tasto I, sostituisce sottofondo ed effetti con un
 | orbita del secondo corpo per massa | armonia |
 | forza di attrazione | frase e granelli più fitti, alcuni dei quali prendono la nota di chi attrae |
 | calore | granelli sparpagliati e scordati, riduzione di bit |
-| onde gravitazionali | una gola: basso grosso e ringhiante, che cambia vocale seguendo il campo. Ha armoniche che anche un telefono riproduce |
+| onde gravitazionali | una gola: basso grosso e ringhiante, che cambia vocale seguendo il campo. Ha armoniche che anche un telefono riproduce, e un sub per cuffie e subwoofer |
 | urti fra granelli e frammenti | sassi: manciate di granelli duri, più gravi quanto più grosso è l'urto |
 | scontri fra corpi grandi | uno squarcio, con macerie che ricadono |
 | materia inghiottita | toni che sprofondano |
@@ -47,6 +47,7 @@ Il pulsante con le barre, o il tasto I, sostituisce sottofondo ed effetti con un
 | `src/ambience.js` | sottofondo generativo: bordone, vento e una voce per ciascun corpo grande, modulata dalla sua orbita |
 | `src/grains.js` | sintesi granulare della modalità IDM: materie sonore e nuvole di granelli |
 | `src/growl.js` | la gola delle onde gravitazionali nella modalità IDM |
+| `src/sub.js` | sub-bass della modalità IDM, fra 28 e 62 Hz: una sola voce mono sotto basso, onde ed esplosioni |
 | `src/score.js` | partitura della modalità IDM: dai corpi in scena alle note di ogni sedicesimo, e dalle proprietà di un corpo ai suoi granelli |
 | `src/idm.js` | voci ed effetti della modalità IDM: basso, accordi, una pista per corpo, eventi e sala |
 | `src/i18n.js` | versione inglese dei testi (l'italiano, scritto nel codice, fa da chiave) e cambio di lingua |

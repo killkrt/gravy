@@ -1,7 +1,7 @@
 // La partitura IDM: su ogni scenario, note valide e niente batteria; poi tempo, gola delle onde, interruzioni, cambio di scena e granelli dei corpi.
 import { Sim, rng } from '../src/physics.js';
 import { SCENES, loadScene } from '../src/scenes.js';
-import { Score, euclid, bpm, traits, stuffOf } from '../src/score.js';
+import { Score, euclid, bpm, abyss, traits, stuffOf } from '../src/score.js';
 let fail = 0;
 const ok = (c, msg) => { console.log((c ? 'ok   ' : 'FAIL ') + msg); if (!c) fail++; };
 const place = () => ({ pan: 0, gain: 1 }), KINDS = new Set(['bass', 'pad', 'note', 'tide', 'dust', 'sink', 'growl']);
@@ -10,6 +10,7 @@ const scene = key => { const s = new Sim(); s.random = rng(42); loadScene(s, key
 
 ok([...Array(16).keys()].filter(i => euclid(4, 16, i)).join() === '0,4,8,12' && [...Array(8).keys()].filter(i => euclid(3, 8, i - 80)).length === 3, 'note distribuite in modo uniforme');
 ok(bpm(1) === 66 && bpm(4) === 132 && bpm(1 / 16) === 16.5, 'il tempo segue la velocità della simulazione');
+ok(Array.from({ length: 30 }, (_, i) => abyss(i - 6)).every(f => f >= 31 && f <= 62) && abyss(0) === 55 && abyss(5) === 55, 'i sub restano nella loro ottava');
 
 for (const key in SCENES) {
   const sim = scene(key), score = new Score(rng(3)), bad = []; let top = 0, notes = 0, voices = new Set();

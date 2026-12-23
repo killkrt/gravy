@@ -2,7 +2,7 @@
 //  - tre denti di sega scordati, modulati in frequenza da un'ottava sotto, saturati e ripiegati: il ringhio
 //  - a sinistra e a destra due formanti, come una bocca che cambia vocale. A muoverle è il campo delle onde ai due lati dello schermo
 //  - una lingua che vibra fra 14 e 34 volte al secondo e un tremito irregolare: ciò che lo fa sembrare vivo
-//  - sotto, una sinusoide pulita per chi ha casse grandi. Sul telefono restano le armoniche fra 250 e 2000 Hz, da cui l'orecchio ricostruisce il basso
+//  - il peso sotto i 60 Hz lo aggiunge sub.js. Sul telefono restano le armoniche fra 250 e 2000 Hz, da cui l'orecchio ricostruisce il basso
 const VOWELS = { u: [320, 720], o: [460, 860], a: [760, 1180], e: [520, 1750], i: [310, 2150] };
 // bocca: vocali attraversate; fm: profondità del ringhio, in Hz, all'inizio e alla fine; roll: vibrazione della lingua; from: da quanti cents parte l'intonazione
 const MOUTHS = [
@@ -39,7 +39,7 @@ export class Growl {
       mix.connect(shape(x => Math.tanh(1.8 * x))).connect(pan).connect(this.tongue); return { low, f1, f2 };
     });
     this.tongue.connect(filt('highpass', 95, .7)).connect(filt('lowpass', 3600, .5)).connect(this.vca);
-    osc('sine', 55).connect(shape(x => Math.tanh(1.5 * x))).connect(gain(.5)).connect(this.vca); this.vca.connect(out);
+    this.vca.connect(out);
   }
 
   // left, right: campo ai due lati, già ridotto fra -1 e 1

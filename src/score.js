@@ -13,6 +13,7 @@ export const SLOTS = 8;
 // La, Si, Do, Mi, Fa: minore, con due semitoni che stridono. Cinque note per ottava; grado 0 = La grave
 const SCALE = [0, 2, 3, 7, 8];
 export const pitch = d => 55 * 2 ** ((12 * Math.floor(d / 5) + SCALE[((d % 5) + 5) % 5]) / 12);
+export const abyss = d => { let f = pitch(d); while (f > 62) f /= 2; while (f < 31) f *= 2; return f; };   // la stessa nota nell'ottava dei sub, da 31 a 62 Hz
 const LENGTHS = [16, 12, 10, 14, 7, 9, 11, 5];          // passi della frase di ogni voce
 const LEAPS = [0, 0, 0, 1, -1, 2, -2, 3, 5, -3];        // salti possibili dentro una frase
 // basso e accordo: La minore con la nona, Fa con la quarta aumentata, Mi con la seconda minore, La sospeso su Fa, Do

@@ -2,12 +2,14 @@
 //  - ogni corpo è una nuvola di granelli (grains.js) che non tace mai del tutto: massa, raggio, orbita, velocità, attrazione, calore e composizione
 //    ne decidono in ogni istante nota, durata, densità, timbro e ampiezza; il calore la manda anche in un riduttore di bit
 //  - le onde gravitazionali fanno parlare una gola (growl.js), e tutto il resto le cede il passo
+//  - sotto i 60 Hz c'è solo la corsia dei sub (sub.js), per cuffie e subwoofer
 //  - esplosioni e fusioni squarciano la trama e inghiottono tutto, che riaffiora piano; ogni urto è una manciata di granelli di pietra
 // Attacchi morbidi, sala piccola e pochissima eco. Il fondo resta sotto i 2 kHz; il basso porta sempre armoniche che anche un telefono riproduce.
 import { clamp } from './physics.js';
 import { Grains } from './grains.js';
 import { Growl } from './growl.js';
-import { Score, SLOTS, bpm, pitch, traits, stuffOf } from './score.js';
+import { Sub } from './sub.js';
+import { Score, SLOTS, bpm, pitch, abyss, traits, stuffOf } from './score.js';
 
 const LEVEL = .52, AHEAD = .2;          // volume generale; secondi di anticipo con cui si programmano le note
 const GRAINS = 170;                     // granelli al secondo: oltre, tutte le nuvole si sfoltiscono
@@ -27,7 +29,7 @@ export class Idm {
     const split = c.createChannelSplitter(2), merge = c.createChannelMerger(2); this.mix.channelCount = 2; this.mix.channelCountMode = 'explicit'; this.mix.connect(split);
     const wow = c.createOscillator(); wow.frequency.value = .31; wow.start();
     this.tape = [0, 1].map(side => { const d = c.createDelay(.1); d.delayTime.value = .025; wow.connect(gain(side ? .0012 : -.0012)).connect(d.delayTime); split.connect(d, side); d.connect(merge, 0, side); return d; });
-    merge.connect(filt('highpass', 30)).connect(this.lid).connect(comp).connect(this.gain).connect(out);
+    merge.connect(filt('highpass', 60, .7)).connect(this.lid).connect(comp).connect(this.gain).connect(out);
 
     // un'ombra di eco, un solo ritorno, e una sala corta e scura
     this.echo = gain(1); const eco = this.eco = c.createDelay(3), back = gain(.18); eco.delayTime.value = .68;
@@ -37,14 +39,14 @@ export class Idm {
     const rev = c.createConvolver(); rev.buffer = ir; this.hall = gain(.45); this.hall.connect(rev).connect(filt('highpass', 120)).connect(this.mix);
 
     // tutto ciò che le esplosioni fanno abbassare passa da qui
-    this.duck = gain(1); this.yield = gain(1); this.duck.connect(this.yield).connect(this.mix); this.low = gain(.4); this.low.connect(this.duck);
+    this.duck = gain(1); this.yield = gain(1); this.duck.connect(this.yield).connect(this.mix); this.low = gain(.4); this.low.connect(filt('highpass', 80, .7)).connect(this.duck);
     eco.connect(filt('lowpass', 1100)).connect(gain(.6)).connect(this.duck);
     // riduttore di bit: pochi gradini d'ampiezza
     this.crush = gain(3.5); this.crush.connect(shape(x => Math.round(Math.tanh(1.4 * x) * 5) / 5)).connect(filt('lowpass', 1300)).connect(gain(.24)).connect(this.duck);
     this.fold = shape(x => Math.sin(x * Math.PI * 1.5)).curve;
     this.pads = gain(0); this.pads.connect(this.duck); this.pads.connect(gain(.35)).connect(this.hall);
     // eventi: non passano né dal coperchio né dal compressore, che li schiaccerebbe al livello della trama
-    this.fx = gain(1.15); this.fx.connect(filt('lowpass', 3400)).connect(this.gain); this.fx.connect(gain(.35)).connect(this.hall);
+    this.fx = gain(1.15); this.fx.connect(filt('lowpass', 3400)).connect(filt('highpass', 60, .7)).connect(this.gain); this.fx.connect(gain(.35)).connect(this.hall);
     const pan = (v, to) => { const p = c.createStereoPanner(); p.pan.value = v; p.connect(to); return p; };
     this.strips = Array.from({ length: SLOTS }, () => {
       const low = filt('lowpass', 600, .8), level = gain(0), clean = gain(1), dirty = gain(0), ears = [pan(-.3, low), pan(.3, low)];
@@ -61,9 +63,10 @@ export class Idm {
     const slow = c.createOscillator(); slow.frequency.value = 1 / 29; slow.connect(gain(60)).connect(this.air.frequency); slow.start();
     // la gola non passa dal coperchio: le servono le armoniche alte
     this.growl = new Growl(c, this.dark, comp); this.throat = [pan(-.6, comp), pan(.6, comp)];
+    this.sub = new Sub(c, this.gain);
   }
 
-  set(level, tau = .3) { this.gain.gain.setTargetAtTime(level * LEVEL, this.ctx.currentTime, tau / 2); if (!level) { this.going = false; this.pads.gain.setTargetAtTime(0, this.ctx.currentTime, tau); this.growl.hush(tau); } }
+  set(level, tau = .3) { this.gain.gain.setTargetAtTime(level * LEVEL, this.ctx.currentTime, tau / 2); if (!level) { this.going = false; this.pads.gain.setTargetAtTime(0, this.ctx.currentTime, tau); this.growl.hush(tau); this.sub.hush(tau); } }
 
   // ---------------------------------------------------------------------- tempo
   // place(x, y) -> { pan, gain }: dove si sente ciò che accade in un punto del mondo
@@ -72,7 +75,7 @@ export class Idm {
     S.listen(on ? stir : 0, dt, on ? (left + right) / 2 : 0);
     const ears = [left, right].map(v => Math.tanh(v / (.3 + .9 * S.slow))); this.growl.hear(...ears); this.sway = ears[0];
     ears.forEach((v, i) => to(this.tape[i].delayTime, .025 + .016 * S.wave * v, .04));
-    if (on !== this.going) { this.going = on; to(this.pads.gain, on ? 1 : 0, on ? .4 : .5); to(this.low.gain, on ? .4 : 0, on ? .2 : .5); if (on) this.at = t + .04; else { this.growl.hush(); for (const s of this.strips) to(s.level.gain, 0, .1); } }
+    if (on !== this.going) { this.going = on; to(this.pads.gain, on ? 1 : 0, on ? .4 : .5); to(this.low.gain, on ? .4 : 0, on ? .2 : .5); if (on) this.at = t + .04; else { this.growl.hush(); this.sub.hush(); for (const s of this.strips) to(s.level.gain, 0, .1); } }
     this.swarm *= Math.exp(-dt * 3);
     if (!on) { this.grains.sow(t + AHEAD, 1, true); return; }      // in pausa suonano solo le azioni del giocatore
     const busy = Math.max(S.drive, .6 * S.wave); to(this.lid.frequency, 1300 + 900 * busy, .8); to(this.airGain.gain, .1 + .16 * busy, 1.5); to(this.air.frequency, 170 + 240 * busy, 1.5);
@@ -83,7 +86,7 @@ export class Idm {
       S.observe(world, place);
       for (const h of S.next()) this[`_${h.k}`](h, this.at + beat * h.at, beat);
     }
-    this._follow(dt * world.flow, dt, place, to); this._sow(t);
+    this.sub.run(!!S.sun); this._follow(dt * world.flow, dt, place, to); this._sow(t);
   }
 
   // le qualità dei corpi, lette a ogni fotogramma, diventano filtro, lato, volume e granelli della loro pista
@@ -135,6 +138,7 @@ export class Idm {
     const c = this.ctx, f = pitch(d), dur = Math.min(LONGEST, len * beat), end = t + dur * 1.15, o = this._osc('sine', f), p = this._osc('sawtooth', 2 * f), lp = this._filter('lowpass', 220, 2), pre = c.createGain(), sh = c.createWaveShaper(), g = c.createGain(), pulse = c.createGain(), throb = this._osc('sine', 1 / (4 * beat)), depth = c.createGain();
     const vol = .34 * v * (.75 + .25 * heavy), rise = Math.min(1.2, dur * .2);
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + rise); g.gain.setValueAtTime(vol, t + dur * .7); g.gain.linearRampToValueAtTime(0, end);
+    if (len > 16) this.sub.note(t, abyss(d), heavy, 4 * beat);      // le note di passaggio restano sopra
     pulse.gain.value = .8; depth.gain.value = .1 + .18 * heavy; throb.connect(depth).connect(pulse.gain);
     // un telefono non dà i 55 Hz: la piega d'onda e un dente di sega all'ottava portano armoniche fra 200 e 900
     pre.gain.setValueAtTime(.4, t); pre.gain.linearRampToValueAtTime(.68 + .25 * dirt, t + dur * .45); pre.gain.linearRampToValueAtTime(.35, end); sh.curve = this.fold; p.detune.value = 7;
@@ -153,6 +157,7 @@ export class Idm {
   // il verso delle onde: la gola, e attorno una nuvola di granelli della stessa materia che segue il campo
   _growl({ v, d, len, mood, power }, t, beat) {
     const dur = clamp(len * beat, .35, 3.2); this.growl.say(t, { f: pitch(d), dur, v: .62 * v, mood, power });
+    this.sub.hit(t, { from: abyss(d) * 1.2, to: abyss(d), glide: .09 + .12 * dur, v: .44 * v, dur, atk: .03, soft: true });
     const y = this.yield.gain; y.cancelScheduledValues(t); y.setTargetAtTime(1 - .55 * v, t, .04); y.setTargetAtTime(1, t + dur * .85, .25);
     this.grains.add({ dst: this.throat, from: t, atk: .05, hold: dur * .6, rel: dur * .35, vol: .2 * v, tone: () => pitch(d + 5), ask: () => ({ density: 16 + 24 * power, size: .07, pos: .5 + .3 * (this.sway || 0), spray: .06 + .1 * power, wobble: 30, bend: 120 * (this.sway || 0), back: this.sway < 0, stuff: () => 'hole' }) });
   }
@@ -198,6 +203,8 @@ export class Idm {
   //  - un'ondata di rumore che si chiude
   //  - macerie: granelli di pietra e di gola che ricadono sempre più gravi
   _burst(t, pan, v, dur, size) {
+    // più è grande, più affonda e più dura
+    this.sub.hit(t, { from: 78 - 12 * size, to: 34 - 3.3 * size, glide: dur * .55, v: v * (.4 + .08 * size), dur: .5 + dur });
     const c = this.ctx, f = 210 / (.6 + size) ** .5, end = t + dur + .1, out = this._pan(pan * .5), gain = x => { const g = c.createGain(); g.gain.value = x; return g; };
     const o = this._osc('sine', f), w = this._osc('sawtooth', f), pre = gain(.9), sh = c.createWaveShaper(), lp = this._filter('lowpass', 2400, 2.5), g = this._env(t, .8 * v, .008, dur, .06), rough = gain(.75); sh.curve = this.fold;
     for (const q of [o, w]) { q.frequency.setValueAtTime(f, t); q.frequency.exponentialRampToValueAtTime(f * .45, t + .12 + .1 * dur); q.frequency.exponentialRampToValueAtTime(Math.max(34, f * .22), t + dur); }
