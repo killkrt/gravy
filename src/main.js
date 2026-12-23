@@ -32,7 +32,8 @@ const history = [];
 const sound = new Sound(), SOUND_KEY = 'gravy-suoni';
 // '1' tutto, '2' solo gli effetti, '0' silenzio
 try { const s = localStorage.getItem(SOUND_KEY); sound.on = s !== '0'; sound.music = s !== '2'; } catch { /* memoria del browser non disponibile */ }
-for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, () => sound.unlock(), true);
+// touchend e click: su iOS sono i gesti che sbloccano l'audio con certezza
+for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(type, () => sound.unlock(), true);
 document.addEventListener('visibilitychange', () => sound.setVisible(!document.hidden));
 
 // --------------------------------------------------------------- coordinate

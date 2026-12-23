@@ -23,14 +23,17 @@ export class Sound {
 
   unlock() {
     if (!this.on || this.failed) return;
+    this._session('playback');
     if (!this.ctx) try { this.ctx = this.make(); this._build(); } catch (e) { console.warn('audio non disponibile', e); this.failed = true; return; }
     if (this.ctx.state !== 'running') this.ctx.resume?.()?.catch?.(() => {});
   }
   setOn(on) {
     this.on = on; this.energy = 0;
     if (this.ctx) this.out.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, .02);
-    if (on) this.unlock();
+    if (on) this.unlock(); else this._session('auto');
   }
+  // su iPhone e iPad Web Audio tace quando la suoneria è in silenzioso, a meno di dichiararsi una riproduzione vera e propria
+  _session(type) { const s = globalThis.navigator?.audioSession; if (s && s.type !== type) try { s.type = type; } catch { /* tipo non ammesso */ } }
   setMusic(on) { this.music = on; this.amb?.set(on ? 1 : 0, on ? 1.2 : .3); }
   setVisible(v) { if (this.ctx) v ? this.unlock() : this.ctx.suspend(); }
   get ready() { return this.on && !!this.ctx && this.ctx.state === 'running'; }
