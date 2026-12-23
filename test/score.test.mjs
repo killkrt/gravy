@@ -41,6 +41,12 @@ for (const key in SCENES) {
   play(s, scene('otto'), 1); ok(s.step === 1 && s.voices.filter(Boolean).length === 3, 'scena nuova, brano nuovo');
 }
 {
+  // urti piccoli: i primi in primo piano, poi ci si abitua; uno più forte riemerge, e la quiete azzera tutto
+  const s = new Score(rng(5)), first = s.knock(.6); let last = 1; for (let i = 0; i < 60; i++) { s.listen(0, .25); last = s.knock(.6); }
+  const strong = s.knock(1); ok(first > .95 && last < .15 && strong > 1.8 * last && s.worn > .5, `agli urti che continuano ci si abitua (${first.toFixed(2)} -> ${last.toFixed(2)}, uno forte ${strong.toFixed(2)})`);
+  for (let i = 0; i < 48; i++) s.listen(0, .25); ok(!s.worn && s.knock(.6) > .85, 'dopo una pausa gli urti tornano in primo piano');
+}
+{
   // un corpo attorno a un altro: ogni proprietà muove la sua parte del suono
   const sun = { m: 1e8, x: 0, y: 0, vx: 0, vy: 0, R: 120, count: 900, star: 900, ice: 0, heat: 1, spin: 0 }, rock = { m: 1e6, x: 500, y: 0, vx: 0, vy: 90, R: 40, count: 200, star: 0, ice: 0, heat: .1, spin: .3 };
   const ask = (b, pull = .4) => traits({ b: { ...rock, ...b }, by: { b: sun }, pull, scan: 0, role: 'planet' }, sun), q = ask({});

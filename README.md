@@ -28,7 +28,7 @@ Il pulsante con le barre, o il tasto I, sostituisce sottofondo ed effetti con un
 | forza di attrazione | frase e granelli più fitti, alcuni dei quali prendono la nota di chi attrae |
 | calore | granelli sparpagliati e scordati, riduzione di bit |
 | onde gravitazionali | una gola: basso grosso e ringhiante, che cambia vocale seguendo il campo. Ha armoniche che anche un telefono riproduce, e un sub per cuffie e subwoofer |
-| urti fra granelli e frammenti | sassi: manciate di granelli duri, più gravi quanto più grosso è l'urto |
+| urti violenti fra granelli, frammenti che cadono | sassi: manciate di granelli duri, più gravi quanto più grosso è l'urto. Se continuano ci si abitua: si scuriscono e si fondono in un fruscio di ghiaia lontana, poi una pausa li riporta in primo piano |
 | scontri fra corpi grandi | uno squarcio, con macerie che ricadono |
 | materia inghiottita | toni che sprofondano |
 | esplosioni e fusioni | uno squarcio copre tutto; le frasi tacciono e una marea le riporta |

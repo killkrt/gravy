@@ -45,7 +45,7 @@ export class Score {
   constructor(random = Math.random) {
     this.random = random; this.voices = Array(SLOTS).fill(null); this.sun = null; this.step = 0; this.chord = AM; this.root = 0;
     this.slow = .06; this.wave = 0; this.grit = 0; this.gritPan = 0; this.eaten = 0; this.sinkPan = 0; this.drive = 0;
-    this.hold = 0; this.tide = false; this.side = 0; this.crest = false; this.talk = GROWLS[0]; this.breath = 0;
+    this.hold = 0; this.tide = false; this.habit = 0; this.side = 0; this.crest = false; this.talk = GROWLS[0]; this.breath = 0;
   }
   _pick(a) { return a[(this.random() * a.length) | 0]; }
 
@@ -57,9 +57,14 @@ export class Score {
     this.slow += (stir - this.slow) * Math.min(1, dt / 14);
     this.wave += (aim - this.wave) * (1 - Math.exp(-dt / (aim > this.wave ? .05 : .7)));
     if (Math.abs(sway) > .02 && Math.sign(sway) !== this.side) { this.crest = this.side !== 0; this.side = Math.sign(sway); }
-    this.grit *= Math.exp(-dt * 5);
+    this.grit *= Math.exp(-dt * 5); this.habit *= Math.exp(-dt / 5);
   }
   spark(s, pan, gain) { this.grit += Math.min(2.5, (s / 200) ** 1.5) * gain; this.gritPan = pan; }
+  // Abitudine agli urti piccoli: restituisce quanto uno di forza v, da 0 a 1, sta in primo piano. I primi si sentono bene; se continuano
+  // sprofondano, tranne i più forti; dopo una decina di secondi di quiete tornano come nuovi
+  knock(v) { const near = v * v / (v * v + (.9 * this.habit) ** 2 + 1e-6); this.habit = Math.min(2.2, this.habit + .3 * v); return near; }
+  // quanto gli urti si sono ormai fusi in un fruscio, da 0 a 1
+  get worn() { return clamp((this.habit - .25) / 1.1, 0, 1); }
   accrete(n, pan) { this.eaten += n; this.sinkPan = pan; }
   // le frasi tacciono per `steps` passi, mentre una marea sale fino al loro rientro
   stop(steps) { this.hold = Math.max(this.hold, steps); }

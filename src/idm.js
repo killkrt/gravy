@@ -3,7 +3,8 @@
 //    ne decidono in ogni istante nota, durata, densità, timbro e ampiezza; il calore la manda anche in un riduttore di bit
 //  - le onde gravitazionali fanno parlare una gola (growl.js), e tutto il resto le cede il passo
 //  - sotto i 60 Hz c'è solo la corsia dei sub (sub.js), per cuffie e subwoofer
-//  - esplosioni e fusioni squarciano la trama e inghiottono tutto, che riaffiora piano; ogni urto è una manciata di granelli di pietra
+//  - esplosioni e fusioni squarciano la trama e inghiottono tutto, che riaffiora piano
+//  - un urto piccolo è una manciata di granelli di pietra; se gli urti continuano ci si abitua, e si fondono in un fruscio scuro di ghiaia
 // Attacchi morbidi, sala piccola e pochissima eco. Il fondo resta sotto i 2 kHz; il basso porta sempre armoniche che anche un telefono riproduce.
 import { clamp } from './physics.js';
 import { Grains } from './grains.js';
@@ -13,6 +14,7 @@ import { Score, SLOTS, bpm, pitch, abyss, traits, stuffOf } from './score.js';
 
 const LEVEL = .52, AHEAD = .2;          // volume generale; secondi di anticipo con cui si programmano le note
 const GRAINS = 170;                     // granelli al secondo: oltre, tutte le nuvole si sfoltiscono
+const SETTLE = 135;                     // velocità sotto cui un urto fra granelli è solo assestamento
 const LONGEST = 24;                     // secondi: al rallentatore accordi e basso non durano di più
 
 export class Idm {
@@ -55,6 +57,9 @@ export class Idm {
     });
     this.veil = filt('lowpass', 700, .6); this.veil.connect(this.pads); this.wide = [pan(-.75, this.veil), pan(.75, this.veil)];
 
+    // ghiaia: dove finiscono gli urti a cui ci si è abituati. Sta dietro la trama, sotto i 500 Hz
+    const far = filt('lowpass', 480, .5); far.connect(this.duck); far.connect(gain(.6)).connect(this.hall); this.gravel = [pan(-.6, far), pan(.6, far)]; this.scree = null; this.rustle = 0;
+
     // rumore bruno in anello, senza giunta (due giri sullo stesso rumore): il vuoto che respira, più aperto quanto più i corpi corrono
     this.dark = c.createBuffer(1, sr * 7, sr); const b = this.dark.getChannelData(0), w = Float32Array.from(b, () => R() * 2 - 1);
     for (let k = 0, v = 0; k < 2 * b.length; k++) { v = v * .98 + w[k % b.length] * .1; b[k % b.length] = v; }
@@ -76,7 +81,7 @@ export class Idm {
     const ears = [left, right].map(v => Math.tanh(v / (.3 + .9 * S.slow))); this.growl.hear(...ears); this.sway = ears[0];
     ears.forEach((v, i) => to(this.tape[i].delayTime, .025 + .016 * S.wave * v, .04));
     if (on !== this.going) { this.going = on; to(this.pads.gain, on ? 1 : 0, on ? .4 : .5); to(this.low.gain, on ? .4 : 0, on ? .2 : .5); if (on) this.at = t + .04; else { this.growl.hush(); this.sub.hush(); for (const s of this.strips) to(s.level.gain, 0, .1); } }
-    this.swarm *= Math.exp(-dt * 3);
+    this.swarm *= Math.exp(-dt * 1.5); this.rustle += (S.worn * Math.min(1, this.swarm / 2.5) ** .5 - this.rustle) * (1 - Math.exp(-dt / .6));
     if (!on) { this.grains.sow(t + AHEAD, 1, true); return; }      // in pausa suonano solo le azioni del giocatore
     const busy = Math.max(S.drive, .6 * S.wave); to(this.lid.frequency, 1300 + 900 * busy, .8); to(this.airGain.gain, .1 + .16 * busy, 1.5); to(this.air.frequency, 170 + 240 * busy, 1.5);
     const beat = 15 / bpm(world.flow);                      // durata di un sedicesimo
@@ -86,6 +91,7 @@ export class Idm {
       S.observe(world, place);
       for (const h of S.next()) this[`_${h.k}`](h, this.at + beat * h.at, beat);
     }
+    this.scree ??= this.grains.add({ dst: this.gravel, from: t, atk: .5, hold: Infinity, rel: 1, vol: .7, tone: () => pitch((this.random() * 7) | 0), ask: () => ({ density: 3 + 26 * this.rustle, size: .11, pos: this.random(), spray: 1, wobble: 350, bend: 0, back: this.random() < .5, level: this.rustle, stuff: () => 'rock' }) });
     this.sub.run(!!S.sun); this._follow(dt * world.flow, dt, place, to); this._sow(t);
   }
 
@@ -161,7 +167,7 @@ export class Idm {
     const y = this.yield.gain; y.cancelScheduledValues(t); y.setTargetAtTime(1 - .55 * v, t, .04); y.setTargetAtTime(1, t + dur * .85, .25);
     this.grains.add({ dst: this.throat, from: t, atk: .05, hold: dur * .6, rel: dur * .35, vol: .2 * v, tone: () => pitch(d + 5), ask: () => ({ density: 16 + 24 * power, size: .07, pos: .5 + .3 * (this.sway || 0), spray: .06 + .1 * power, wobble: 30, bend: 120 * (this.sway || 0), back: this.sway < 0, stuff: () => 'hole' }) });
   }
-  _dust({ v, d, pan }, t) { this._puff(t, pan, 'rock', { d, dur: .25, vol: .16 * v, size: .05, density: 24, spray: 1, wobble: 60 }); }
+  _dust({ v, d, pan }, t) { v *= 1 - .85 * this.score.worn; this._puff(t, pan, 'rock', { d, dur: .25, vol: .16 * v, size: .05, density: 24, spray: 1, wobble: 60 }); }
   _sink({ v, d, pan }, t) { this._puff(t, pan, 'hole', { d: d + 2, dur: 1, vol: .22 * v, atk: .06, slide: -14 }); }
   // marea: rumore e un tono che salgono insieme e si spengono dove le frasi ricominciano
   _tide({ v, d, len }, t, beat) {
@@ -175,26 +181,29 @@ export class Idm {
   event(e, { pan, gain }) {
     const t = this.ctx.currentTime + .005, S = this.score;
     if (e.type === 'spark') {
-      // arrivano solo gli urti veri, sopra 80: ognuno si sente. In uno sciame fitto si diradano e si abbassano, e la polvere fa il resto
-      S.spark(e.s, pan, gain); this.swarm++; if (t < this.chip) return; this.chip = t + .035 + .05 * this.random();
-      this._stones(t, pan, (.6 + .7 * clamp((e.s - 80) / 150, 0, 1)) * gain / (1 + this.swarm / 12), 1);
+      // sotto questa soglia sono quasi sempre granelli che si assestano dentro un corpo, anche a decine al secondo: nulla che si veda, quindi nulla che si senta
+      if (e.s < SETTLE) return;
+      S.spark(e.s, pan, gain); this.swarm++; if (t < this.chip) return; const v = .5 + .5 * clamp((e.s - SETTLE) / 150, 0, 1), near = S.knock(v); this.chip = t + .04 + .06 * this.random() + .25 * (1 - near);
+      this._stones(t, pan, 1.05 * v * gain, 1, near);
     } else if (e.type === 'accrete') S.accrete(e.n, pan);
     else if (e.type === 'explosion') {
       const size = clamp(e.R / 110, .25, 1.8), k = size * Math.sqrt(e.power); this._burst(t, pan, Math.min(1, .55 + .4 * k) * gain, 1.3 + 1.9 * k, size);
       if (k > .3) this._swallow(t, gain * Math.min(1, .4 + k), .8 + k); if (k > .5) S.stop(k > 1.1 ? 16 : 8);
     } else if (e.type === 'merge') { this._burst(t, pan, gain, 7, 1.8); this._swallow(t, gain, 3); S.stop(24); }
     else if (e.type === 'impact') {
-      const size = clamp(e.R / 80, .05, 1.6), v = clamp((e.v - 6) / 110, 0, 1) ** .6 * Math.min(1, .35 + .75 * size) * gain;
+      const size = clamp(e.R / 80, .05, 1.6), small = size < .4; let v = clamp((e.v - 6) / 110, 0, 1) ** .6 * Math.min(1, .35 + .75 * size) * gain;
       // i frammenti cadono a decine: i piccoli si diradano, altrimenti farebbero un ritmo; uno grosso si sente sempre
-      if (v < .06 || (size < .4 && t < this.stone)) return; this.stone = t + .09 + .22 * this.random();
-      this._stones(t, pan, v, 2 + 4 * size);
-      if (size > .25) { this._burst(t, pan, .75 * v, .7 + 1.5 * size * v, size); if (v > .5 && size > .6) this._swallow(t, .7 * v, .6); }
+      if (small) this.swarm++;
+      if (v < .06 || (small && t < this.stone)) return; const near = small ? S.knock(v) : 1; this.stone = t + .09 + .22 * this.random() + .3 * (1 - near);
+      this._stones(t, pan, v, 2 + 4 * size, near); if (small) v *= near;
+      if (size > .25 && v > .1) { this._burst(t, pan, .75 * v, .7 + 1.5 * size * v, size); if (v > .5 && size > .6) this._swallow(t, .7 * v, .6); }
     } else if (e.type === 'slice') this._puff(t, pan, 'rock', { d: 12, dur: 1.5, vol: .6, density: 45, slide: -26, wobble: 40 });
   }
   // pietre: una manciata di granelli duri e brevi, tanto più gravi e numerosi quanto più grosso è l'urto (big da 1 a 8).
-  // I sassolini stanno fra 1 e 3 kHz, dove la trama lascia spazio
-  _stones(t, pan, v, big) {
-    this._puff(t, pan, 'rock', { d: Math.round(21 - 1.9 * big + 4 * this.random()), dur: .16 + .08 * big, vol: 1.1 * v, atk: .004, size: .04 + .011 * big, density: 42, spray: 1, wobble: 170, slide: -3 });
+  // near: quanto è in primo piano. Più ci si è abituati, più il colpo è fioco, grave e smussato, fino a perdersi nella ghiaia
+  _stones(t, pan, v, big, near = 1) {
+    const far = 1 - near; v *= .06 + .94 * near; if (v < .02) return;
+    this._puff(t, pan, 'rock', { d: Math.round(17 - 1.4 * big + 4 * this.random() - 10 * far), dur: .16 + .08 * big, vol: 1.1 * v, atk: .008 + .05 * far, size: .04 + .011 * big, density: 42, spray: 1, wobble: 170, slide: -3 });
   }
   // il resto sprofonda e riaffiora in qualche secondo
   _swallow(t, k, tau) { const d = this.duck.gain; d.cancelScheduledValues(t); d.setTargetAtTime(1 - .82 * Math.min(1, k), t, .025); d.setTargetAtTime(1, t + .4, tau); }
