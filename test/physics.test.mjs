@@ -2,8 +2,9 @@
 // Senza argomenti lancia ogni caso in un processo separato, poi misura i tempi da soli (così non si disturbano).
 import { spawn as proc } from 'node:child_process';
 import { availableParallelism } from 'node:os';
-import { Sim, GAS } from '../src/physics.js';
+import { Sim, GAS, DUST, WORLD } from '../src/physics.js';
 import { spawn, loadScene, SCENES } from '../src/scenes.js';
+import { Stroke, rings } from '../src/spray.js';
 import { rng } from '../src/physics.js';
 let fail = 0;
 const ok = (c, msg) => { console.log((c ? 'ok   ' : 'FAIL ') + msg); if (!c) fail++; };
@@ -123,6 +124,55 @@ CASES.sciame = () => {
   ok(top > 800 && top <= 1501, `sciame: il vapore resta entro il limite (massimo ${top})`);
 };
 CASES['ordine:chiome'] = () => { const s = mk(); loadScene(s, 'chiome'); run_(s, 40); const n = s.bodies.filter(b => b.ice > 60).length; ok(n === 3, `chiome: dopo 40 s ci sono ancora ${n} comete su 3`); };
+// polvere e granelli messi a mano
+const overlaps = (s, from = 0) => { let k = 0; for (let i = from; i < s.n; i++) for (let j = 0; j < i; j++) if (!(s.mat[i] === DUST && s.mat[j] === DUST) && Math.hypot(s.x[i] - s.x[j], s.y[i] - s.y[j]) < s.r[i] + s.r[j]) k++; return k; };
+CASES['anelli:pianeta'] = () => {
+  const s = mk(), b = spawn(s, 'gigante', { x: -900, y: 200, vx: 70, vy: -20 }), n0 = s.n, bands = [], x0 = b.x;
+  for (let k = 0; k < 3; k++) { const from = s.n; bands.push([from, rings(s, b).n, b.R * [1.4, 1.87, 2.6][k], b.R * [1.8, 2.5, 3.05][k]]); }
+  let vx = 0; for (let i = n0; i < s.n; i++) vx += s.vx[i] / (s.n - n0); const n1 = s.n;
+  ok(bands.every(q => q[1] > 190) && Math.abs(vx - 70) < 8, `anelli: tre fasce, una per volta (${bands.map(q => q[1])}), con la velocità del pianeta (${vx.toFixed(0)} u/s)`);
+  ok(rings(s, b).no === 'full' && s.n === n1, 'anelli: alla quarta richiesta non aggiunge nulla');
+  run_(s, 20); let bound = 0; for (let i = n0; i < s.n; i++) { const d = Math.hypot(s.x[i] - b.x, s.y[i] - b.y) / b.R; if (d > 1.25 && d < 3.4) bound++; }
+  ok(bound > .95 * (n1 - n0) && b.x - x0 > 1200, `anelli: dopo 20 s ${(100 * bound / (n1 - n0)).toFixed(0)}% dei granelli è ancora attorno al pianeta, che si è spostato di ${(b.x - x0).toFixed(0)}`);
+};
+CASES['anelli:buco'] = () => {
+  const s = mk(), h = spawn(s, 'buco', { x: 0, y: 0, vx: 40 }), { n } = rings(s, h); run_(s, 20); let k = 0; for (let i = 0; i < s.n; i++) if (Math.hypot(s.x[i] - h.x, s.y[i] - h.y) < 7.5 * h.R) k++;
+  ok(n > 190 && k > .95 * n, `anelli: attorno a un buco nero, dopo 20 s ne restano ${k} su ${n}`);
+  const a = spawn(s, 'asteroide', { x: 900, y: 0 }), n0 = s.n; ok(rings(s, a).no === 'small' && s.n === n0, 'anelli: nessuno attorno a un asteroide');
+};
+CASES.spruzzo = () => {
+  for (const key of ['roccia', 'ghiaccio']) {
+    const s = mk(), S = new Stroke(s, { key, R: 40, cover: .4, orbit: false }); S.dab(0, 0); S.line(0, 0, 200, 0); S.line(200, 0, 60, 30);
+    const n = s.n, bad = overlaps(s); let M = 0, v = 0; for (let i = 0; i < n; i++) M += s.m[i];
+    run_(s, .5); for (let i = 0; i < s.n; i++) v = Math.max(v, Math.hypot(s.vx[i], s.vy[i])); run_(s, 3.5);
+    let far = 0; for (let i = 0; i < s.n; i++) if (s.x[i] < -50 || s.x[i] > 250 || Math.abs(s.y[i]) > 90) far++;
+    ok(n > 300 && !bad && v < Math.sqrt(2 * M / 40) && !far, `spruzzo: ${n} granelli di ${key} senza sovrapposizioni, dopo 4 s ${far} schizzati via (massimo ${v.toFixed(0)} u/s, contro ${Math.sqrt(2 * M / 40).toFixed(0)} di fuga)`);
+  }
+  const s = mk(), b = spawn(s, 'oceanico', { x: 0, y: 0 }), n0 = s.n, S = new Stroke(s, { key: 'polvere', R: 60, cover: .3 }); S.dab(b.R, 0); S.line(b.R, 0, -b.R, 0);
+  ok(s.n > n0 + 100 && !overlaps(s, n0), `spruzzo: nessuno dei ${s.n - n0} granelli di polvere nasce dentro il pianeta`);
+  const ring = mk(), p = spawn(ring, 'oceanico', { x: 0, y: 0, vx: 50 }), m0 = ring.n, O = new Stroke(ring, { key: 'polvere', R: 15 }); O.dab(170, 0);
+  for (let k = 0; k < 60; k++) { const q = a => [170 * Math.cos(a * Math.PI / 30), 170 * Math.sin(a * Math.PI / 30)]; O.line(...q(k), ...q(k + 1)); }
+  const m1 = ring.n; run_(ring, 20); let k = 0; for (let i = m0; i < m1; i++) { const d = Math.hypot(ring.x[i] - p.x, ring.y[i] - p.y); if (d > 130 && d < 210) k++; }
+  ok(m1 - m0 > 200 && k > .95 * (m1 - m0), `spruzzo: con Orbita, dopo 20 s ${k} granelli su ${m1 - m0} girano ancora attorno al pianeta`);
+};
+CASES['spruzzo:tratto'] = () => {
+  // lo stesso percorso in un colpo solo o in tanti pezzetti: stessa quantità, nessun buco
+  const draw = cuts => { const s = mk(), S = new Stroke(s, { key: 'polvere', R: 30 }); S.dab(-1000, 0); for (let k = 0; k < cuts; k++) S.line(-1000 + 2000 * k / cuts, 0, -1000 + 2000 * (k + 1) / cuts, 0); return s; };
+  const a = draw(1), b = draw(700), least = s => { const q = new Array(33).fill(0); for (let i = 0; i < s.n; i++) q[Math.floor((s.x[i] + 1030) / 62.5)]++; return Math.min(...q.slice(0, 32)) / (s.n / 33); };
+  ok(Math.abs(a.n - b.n) < 3 && least(a) > .55 && least(b) > .55, `spruzzo: ${a.n} granelli con un segmento, ${b.n} con 700; tratto continuo (minimo ${least(a).toFixed(2)} e ${least(b).toFixed(2)} della media)`);
+  const s = mk(), S = new Stroke(s, { key: 'roccia', R: 40 }); S.dab(WORLD - 140, 0); let far = 0; for (let i = 0; i < s.n; i++) if (s.x[i] > WORLD - 150) far++; ok(S.edge && s.n && !far, 'spruzzo: nessun granello oltre il margine dal bordo');
+};
+CASES['spruzzo:limite'] = () => {
+  const s = mk(); let told = 0; const S = new Stroke(s, { key: 'polvere', R: 200, cover: .4, orbit: false, before: () => told++ }); S.dab(-3000, 0); for (let k = 0; k < 8; k++) S.line(-3000 + 700 * k, 0, -2300 + 700 * k, 0);
+  ok(s.n === s.max && S.full && told === 1, `spruzzo: si ferma al limite (${s.n} granelli) e il tratto si salva una volta sola`);
+  const b = spawn(s, 'buco', { x: 0, y: 3000 }); ok(rings(s, b).no === 'limit' && s.n === s.max, 'anelli: rifiutati al limite di granelli');
+};
+CASES['spruzzo:annulla'] = () => {
+  const s = mk(); loadScene(s, 'sistema'); run_(s, .5); const n0 = s.n, x0 = s.x.slice(0, n0), shots = [], before = () => shots.push(s.save());
+  const S = new Stroke(s, { key: 'roccia', before }); S.dab(300, 700); for (let k = 0; k < 10; k++) { S.line(300 + 20 * k, 700, 320 + 20 * k, 700); s.step(); }
+  const n1 = s.n; s.restore(shots.pop()); ok(n1 > n0 && !shots.length && s.n === n0 && x0.every((v, i) => v === s.x[i]), `annulla: un tratto intero torna indietro in un passo (${n0} -> ${n1} -> ${s.n})`);
+  const b = s.bodies.find(q => q.count > 1000 && !q.star), { n } = rings(s, b, before); s.restore(shots.pop()); ok(n > 0 && s.n === n0, `annulla: toglie l’anello (${n} granelli)`);
+};
 CASES.genesi = () => { const s = mk(); loadScene(s, 'genesi'); run_(s, 25); const n = s.bodies.filter(b => b.count > 100 && !b.star).length; ok(n >= 4, `genesi: ${n} pianeti nati in 25 s`); };
 for (const key of Object.keys(SCENES)) CASES['scena:' + key] = () => {
   const s = mk(); loadScene(s, key); const n0 = s.n;

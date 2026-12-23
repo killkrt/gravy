@@ -1,8 +1,8 @@
 // Materiali e scenari di partenza.
 import { ROCK, STAR, DUST, ICE, orbitSpeed } from './physics.js';
 
-const hex = h => [1, 3, 5].map(i => Math.pow(parseInt(h.slice(i, i + 2), 16) / 255, 2.2));
-const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
+export const hex = h => [1, 3, 5].map(i => Math.pow(parseInt(h.slice(i, i + 2), 16) / 255, 2.2));
+export const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
 
 // Pianeti stratificati: nucleo ferroso caldo, mantello, crosta. Tagliandoli si vede l'interno.
 function layered({ core, mantle, crust, patch, cap, patchAt = 0, coreHeat = 0.42 }) {
@@ -59,11 +59,13 @@ function belt(sim, c, r0, r1, count, col, k = 1) {
   }
 }
 
-// disco di polvere sottile, dal colore interno a quello esterno; con glow > 0 è polvere di stelle, che brilla da sé
-function disc(sim, c, r0, r1, count, inner, outer, { glow = 0, dir = 1, pow = .6, size = 1.5 } = {}) {
+// disco di polvere sottile, dal colore interno a quello esterno; con glow > 0 è polvere di stelle, che brilla da sé.
+// `free(x, y, r)`, se c'è, scarta i granelli che cadrebbero su qualcosa
+export function disc(sim, c, r0, r1, count, inner, outer, { glow = 0, dir = 1, pow = .6, size = 1.5, free } = {}) {
   const A = hex(inner), B = hex(outer), R = sim.random;
   for (let i = 0; i < count; i++) {
     const u = R() ** pow, o = orbit(c, r0 + (r1 - r0) * u, R() * 6.2832, dir), s = size * (.8 + R()), j = .5 + .9 * R(), h = glow && glow * (.75 + .5 * R());
+    if (free && !free(o.x, o.y, s)) continue;
     sim.addGrain(o.x, o.y, o.vx, o.vy, s, 1.5 * s * s, mix(A, B, u).map(v => v * j), h, h, DUST);
   }
 }

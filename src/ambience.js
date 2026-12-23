@@ -12,7 +12,7 @@ import { Ripple } from './ripple.js';
 const STEPS = [0, 3, 5, 7, 10], SLOTS = 6;
 const EVERY = .1;                       // secondi fra due aggiornamenti dei parametri
 const LEVEL = .3;                       // volume generale: circa 20 dB sotto un'esplosione, si nota solo se lo si ascolta
-const degree = d => 55 * 2 ** ((12 * Math.floor(d / 5) + STEPS[((d % 5) + 5) % 5]) / 12);   // grado 0 = La grave
+export const degree = d => 55 * 2 ** ((12 * Math.floor(d / 5) + STEPS[((d % 5) + 5) % 5]) / 12);   // grado 0 = La grave
 
 export class Ambience {
   constructor(ctx, out) {

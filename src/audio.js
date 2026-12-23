@@ -6,6 +6,7 @@
 // I browser permettono l'audio solo dopo un gesto: il contesto nasce alla prima chiamata di unlock().
 import { clamp } from './physics.js';
 import { Ambience } from './ambience.js';
+import { Idm } from './idm.js';
 
 const VOICES = 22;                      // oltre questo numero i suoni minori si saltano
 const SCALE = [0, 3, 5, 7, 10];         // pentatonica minore: le voci da synth restano intonate fra loro
@@ -16,7 +17,7 @@ const note = f => {                     // grado della scala di La più vicino a
 
 export class Sound {
   constructor(make = () => new AudioContext()) {
-    this.make = make; this.ctx = null; this.on = true; this.music = true; this.failed = false;
+    this.make = make; this.ctx = null; this.on = true; this.music = true; this.style = 'ambiente'; this.failed = false;
     this.voices = 0; this.energy = 0; this.next = { spark: 0, accrete: 0, impact: 0, pebble: 0 }; this.eaten = 0;
     this.view = { x: 0, y: 0, zoom: 1, w: 1, h: 1 };
   }
@@ -34,7 +35,16 @@ export class Sound {
   }
   // su iPhone e iPad Web Audio tace quando la suoneria è in silenzioso, a meno di dichiararsi una riproduzione vera e propria
   _session(type) { const s = globalThis.navigator?.audioSession; if (s && s.type !== type) try { s.type = type; } catch { /* tipo non ammesso */ } }
-  setMusic(on) { this.music = on; this.amb?.set(on ? 1 : 0, on ? 1.2 : .3); }
+  setMusic(on) { this.music = on; this._mix(); }
+  // 'ambiente' o 'idm': la modalità IDM prende il posto sia del sottofondo sia degli effetti
+  setStyle(style) { this.style = style; this._mix(); }
+  get idm() { return this.music && this.style === 'idm'; }
+  _mix() {
+    if (!this.amb) return;
+    const idm = this.idm, amb = this.music && !idm;
+    if (idm) this.beat ??= new Idm(this.ctx, this.out);
+    this.amb.set(amb ? 1 : 0, amb ? 1.2 : .3); this.beat?.set(idm ? 1 : 0);
+  }
   setVisible(v) { if (this.ctx) v ? this.unlock() : this.ctx.suspend(); }
   get ready() { return this.on && !!this.ctx && this.ctx.state === 'running'; }
 
@@ -68,7 +78,7 @@ export class Sound {
     // rotolio continuo degli urti
     this.rumble = gain(0); this.cut = filt('lowpass', 300);
     const src = c.createBufferSource(); src.buffer = this.gravel; src.loop = true; src.connect(this.cut).connect(this.rumble).connect(this.bus); src.start();
-    this.amb = new Ambience(c, this.out); this.setMusic(this.music);
+    this.amb = new Ambience(c, this.out); this._mix();
   }
 
   // un colpo di pietra: contatto brevissimo, risonanze non armoniche che si spengono in centesimi di secondo, uno o due rimbalzi
@@ -164,6 +174,7 @@ export class Sound {
   // ------------------------------------------------------------ eventi della simulazione
   event(e) {
     if (!this.ready) return;
+    if (this.idm) { this.beat.event(e, e.type === 'slice' ? this._place(e.x0 / 2 + e.x1 / 2, e.y0 / 2 + e.y1 / 2) : this._place(e.x, e.y)); return; }
     const t = this.ctx.currentTime, R = Math.random;
     if (e.type === 'explosion') {
       const k = clamp(e.R / 110, .3, 1.8), p = Math.sqrt(e.power);
@@ -215,12 +226,14 @@ export class Sound {
   _pitch(m) { return note(clamp(125 * (1e6 / m) ** .16, 62, 250)); }
   create(m, x, y) {
     if (!this.ready) return;
+    if (this.idm) { this.beat.create(m, this._place(x, y)); return; }
     const t = this.ctx.currentTime, f = this._pitch(m), v = this._voice(x, y);
     this._synth(v, t, { f: [f * .7, f, f], dur: .5, vol: .34, atk: .02, ratio: 2, index: .5, fold: clamp(.42 * (130 / f) ** .8, .35, .75), cut: [950, 170], q: 4 });
     this._synth(v, t + .07, { f: [f * 1.5, f * 1.5], dur: .45, vol: .16, atk: .03, fold: .35, cut: [800, 150], q: 3 });
   }
   remove(m, x, y) {
     if (!this.ready) return;
+    if (this.idm) { this.beat.remove(m, this._place(x, y)); return; }
     const f = this._pitch(m);
     this._synth(this._voice(x, y), this.ctx.currentTime, { f: [f, f * .9, Math.max(42, f * .5)], dur: .45, vol: .34, atk: .015, ratio: 1.5, index: .5, fold: .4, cut: [800, 100], q: 5 });
   }
@@ -229,7 +242,7 @@ export class Sound {
   frame(view, dt, world) {
     this.view = view;
     if (!this.ready) return;
-    if (this.music && world) this.amb.frame(view, world, dt);
+    if (this.music && world) this.idm ? this.beat.frame(world, dt, (x, y) => this._place(x, y)) : this.amb.frame(view, world, dt);
     this.energy *= Math.exp(-dt * 6);
     const a = this._activity() * (1 - Math.exp(-this.energy * .03)), t = this.ctx.currentTime;
     this.rumble.gain.setTargetAtTime(.1 * a, t, .09); this.cut.frequency.setTargetAtTime(260 + 500 * a, t, .15);

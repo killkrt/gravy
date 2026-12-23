@@ -1,5 +1,6 @@
 import { Sim, DT, WORLD, STAR, DUST, clamp, rng } from './physics.js';
 import { TYPES, SCENES, spawn, loadScene, radiusOf, massOf } from './scenes.js';
+import { SPRAY, Stroke, rings } from './spray.js';
 import { Renderer } from './renderer.js';
 import { Sound } from './audio.js';
 import { tr, lang, locale, localize, setLang } from './i18n.js';
@@ -24,14 +25,14 @@ try { R = new Renderer($('gl'), sim.max); } catch (e) { console.error(e); $('fai
 
 const cam = { x: 0, y: 0, zoom: 1, tz: 1, w: 1, h: 1, follow: null };
 const st = {
-  scene: 'sistema', tool: 'select', type: 'roccioso', size: {}, orbit: true, power: 1, force: 1,
+  scene: 'sistema', tool: 'select', type: 'roccioso', size: {}, orbit: true, power: 1, force: 1, mat: 'polvere', width: 60, cover: .15,
   playing: true, speed: 1, slow: 1, grid: true, trails: true, forces: false, sel: null, hover: null, mouse: null, drag: null, shake: 0,
 };
 for (const k in TYPES) st.size[k] = TYPES[k].def;
 const history = [];
-const sound = new Sound(), SOUND_KEY = 'gravy-suoni';
+const sound = new Sound(), SOUND_KEY = 'gravy-suoni', STYLE_KEY = 'gravy-musica';
 // '1' tutto, '2' solo gli effetti, '0' silenzio
-try { const s = localStorage.getItem(SOUND_KEY); sound.on = s !== '0'; sound.music = s !== '2'; } catch { /* memoria del browser non disponibile */ }
+try { const s = localStorage.getItem(SOUND_KEY); sound.on = s !== '0'; sound.music = s !== '2'; if (localStorage.getItem(STYLE_KEY) === 'idm') sound.style = 'idm'; } catch { /* memoria del browser non disponibile */ }
 // touchend e click: su iOS sono i gesti che sbloccano l'audio con certezza
 for (const type of ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown']) addEventListener(type, () => sound.unlock(), true);
 document.addEventListener('visibilitychange', () => sound.setVisible(!document.hidden));
@@ -51,14 +52,15 @@ const ICON = {
   select: '<path d="M6 4l12 7-5.5 1.5L10 18z"/>', create: '<circle cx="12" cy="12" r="6.5"/><path d="M12 9.5v5M9.5 12h5"/>',
   slice: '<path d="M4 19L20 5"/><path d="M8.5 9A5.5 5.5 0 0115 6.7M16 14.5a5.5 5.5 0 01-6.5 2.8"/>',
   explode: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>',
+  spray: '<path d="M8 10h7v10H8zM9.5 10V7h4v3"/><path d="M17 6h.01M20 4h.01M20 8h.01M17 2.5h.01" stroke-width="2.2"/>',
   pause: '<path d="M9 6v12M15 6v12" stroke-width="2.5"/>', play: '<path d="M8 5.5v13l10-6.5z" fill="currentColor"/>',
 };
 const svg = k => `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`;
-const TOOLS = [['select', 'Seleziona', '1'], ['create', 'Crea', '2'], ['slice', 'Taglia', '3'], ['explode', 'Esplodi', '4']];
+const TOOLS = [['select', 'Seleziona', '1'], ['create', 'Crea', '2'], ['slice', 'Taglia', '3'], ['explode', 'Esplodi', '4'], ['spray', 'Spruzza', '5']];
 $('tools').innerHTML = TOOLS.map(([k, l, n]) => `<button data-tool="${k}" title="${l} (${n})">${svg(k)}${l}</button>`).join('');
 $('cards').innerHTML = Object.entries(SCENES).map(([k, s]) => `<button data-scene="${k}"><canvas aria-hidden="true"></canvas><b>${s.label}</b><small>${s.hint}</small></button>`).join('');
 $('keys').innerHTML = [['Trascina il vuoto', 'sposta la vista'], ['Rotella o pizzico', 'zoom'], ['Tasto destro', 'sposta la vista con ogni strumento'], ['Trascina un corpo', 'lo riposiziona'],
-  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, forze sui corpi'], ['M', 'suoni: tutti, solo effetti, nessuno'], ['S', 'scenari'], ['L', 'passa all’inglese'], ['C', 'nasconde i pannelli']]
+  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4 5', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, forze sui corpi'], ['M', 'suoni: tutti, solo effetti, nessuno'], ['I', 'modalità IDM: i corpi suonano, forze, calore e onde trasformano il suono'], ['S', 'scenari'], ['L', 'passa all’inglese'], ['C', 'nasconde i pannelli']]
   .map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
 for (const id of ['tools', 'cards', 'keys']) localize($(id));
 
@@ -74,17 +76,26 @@ function setTool(t) {
   for (const b of $('tools').children) b.setAttribute('aria-pressed', b.dataset.tool === t);
   $('gl').style.cursor = t === 'select' ? 'grab' : 'crosshair';
   const range = (id, label, min, max, step) => `<div class="f"><label for="${id}">${label} <output id="o_${id}"></output></label><input id="${id}" type="range" min="${min}" max="${max}" step="${step}"></div>`;
+  const kinds = (all, on) => `<div id="types">${Object.entries(all).map(([k, v]) => `<button data-type="${k}" aria-pressed="${k === on}"><i style="background:radial-gradient(circle at 32% 30%,${v.sw[0]},${v.sw[1]} 85%)${v.hole ? `;background:#000;box-shadow:0 0 0 2px ${v.sw[1]}` : ''}"></i>${tr(v.label)}</button>`).join('')}</div>`;
+  const orbitBtn = title => `<button id="orbitBtn" aria-pressed="${st.orbit}" title="${title}">${tr('Orbita')}</button>`;
+  const wire = pick => {                // scelta del tipo e pulsante Orbita, comuni a Crea e Spruzza
+    $('types').onclick = e => { const b = e.target.closest('button'); if (!b) return; for (const q of $('types').children) q.setAttribute('aria-pressed', q === b); pick(b.dataset.type); };
+    $('orbitBtn').onclick = e => { st.orbit = !st.orbit; e.currentTarget.setAttribute('aria-pressed', st.orbit); };
+  };
   const c = $('ctx');
   if (t === 'create') {
-    c.innerHTML = `<div id="types">${Object.entries(TYPES).map(([k, v]) => `<button data-type="${k}" aria-pressed="${k === st.type}"><i style="background:radial-gradient(circle at 32% 30%,${v.sw[0]},${v.sw[1]} 85%)${v.hole ? `;background:#000;box-shadow:0 0 0 2px ${v.sw[1]}` : ''}"></i>${tr(v.label)}</button>`).join('')}</div>${range('size', tr('Massa'), 0, 1, .01)}<button id="orbitBtn" aria-pressed="${st.orbit}" title="${tr('Un clic senza trascinare lancia il corpo in orbita circolare')}">${tr('Orbita')}</button>`;
+    c.innerHTML = kinds(TYPES, st.type) + range('size', tr('Massa'), 0, 1, .01) + orbitBtn(tr('Un clic senza trascinare lancia il corpo in orbita circolare'));
     const el = $('size'), sync = () => {
       const T = TYPES[st.type]; setRange(el, Math.log(st.size[st.type] / T.min) / Math.log(T.max / T.min));
       $('o_size').textContent = nice(massOf(st.type, st.size[st.type]) / 1e6);
     };
     el.oninput = () => { const T = TYPES[st.type]; st.size[st.type] = T.min * Math.pow(T.max / T.min, +el.value); sync(); };
-    $('types').onclick = e => { const b = e.target.closest('button'); if (!b) return; st.type = b.dataset.type; for (const q of $('types').children) q.setAttribute('aria-pressed', q === b); sync(); };
-    $('orbitBtn').onclick = e => { st.orbit = !st.orbit; e.currentTarget.setAttribute('aria-pressed', st.orbit); };
-    sync();
+    wire(k => { st.type = k; sync(); }); sync();
+  } else if (t === 'spray') {
+    c.innerHTML = kinds(SPRAY, st.mat) + range('width', tr('Larghezza'), Math.log(12), Math.log(400), .01) + range('cover', tr('Densità'), .03, .4, .01) + orbitBtn(tr('Ogni granello parte in orbita circolare attorno al corpo dominante'));
+    const sync = () => { setRange($('width'), Math.log(st.width)); $('o_width').textContent = fmt(st.width, 0); setRange($('cover'), st.cover); $('o_cover').textContent = fmt(100 * st.cover, 0) + '%'; };
+    $('width').oninput = e => { st.width = Math.exp(+e.target.value); sync(); }; $('cover').oninput = e => { st.cover = +e.target.value; sync(); };
+    wire(k => { st.mat = k; }); sync();
   } else if (t === 'explode' || t === 'slice') {
     const boom = t === 'explode', k = boom ? 'power' : 'force';
     c.innerHTML = `<p>${boom ? tr('Tocca un corpo: l’onda d’urto parte da quel punto.') : tr('Traccia una linea attraverso uno o più corpi.')}</p>${range(k, boom ? tr('Potenza') : tr('Spinta'), boom ? .15 : 0, boom ? 3 : 2, .05)}`;
@@ -113,13 +124,17 @@ const toggle = (id, k) => { st[k] = !st[k]; $(id).setAttribute('aria-pressed', s
 $('gridBtn').onclick = () => toggle('gridBtn', 'grid');
 $('trailBtn').onclick = () => toggle('trailBtn', 'trails');
 $('forceBtn').onclick = () => { toggle('forceBtn', 'forces'); if (st.forces) hint(tr('Frecce azzurre: l’attrazione di ogni altro corpo. Freccia arancione: la risultante.')); };
-const SOUNDS = { 1: 'Suoni: sottofondo ed effetti', 2: 'Suoni: solo effetti', 0: 'Suoni: spenti' };
+const SOUNDS = { 1: 'Suoni: sottofondo ed effetti', 2: 'Suoni: solo effetti', 0: 'Suoni: spenti', idm: 'Suoni: IDM, il ritmo lo fanno i corpi' };
 const soundMode = () => !sound.on ? 0 : sound.music ? 1 : 2;
-const syncSound = () => { const b = $('soundBtn'), m = soundMode(); b.dataset.mode = m; b.title = tr(SOUNDS[m]) + ' (M)'; b.setAttribute('aria-label', tr(SOUNDS[m])); };
-$('soundBtn').onclick = () => {
-  const m = [1, 2, 0][soundMode()]; sound.setMusic(m === 1); sound.setOn(m > 0);
-  syncSound(); hint(tr(SOUNDS[m]) + '.', 2000); try { localStorage.setItem(SOUND_KEY, m); } catch { /* come sopra */ }
-};
+const soundText = () => tr(SOUNDS[sound.on && sound.idm ? 'idm' : soundMode()]);
+const syncSound = () => { const b = $('soundBtn'); b.dataset.mode = soundMode(); b.title = soundText() + ' (M)'; b.setAttribute('aria-label', soundText()); $('idmBtn').setAttribute('aria-pressed', sound.on && sound.idm); };
+function setSound(m, style = sound.style) {
+  sound.style = style; sound.setMusic(m === 1); sound.setOn(m > 0);
+  syncSound(); hint(soundText() + '.', 2000); try { localStorage.setItem(SOUND_KEY, m); localStorage.setItem(STYLE_KEY, style); } catch { /* come sopra */ }
+}
+$('soundBtn').onclick = () => setSound([1, 2, 0][soundMode()]);
+// accende la modalità IDM anche a suoni spenti; se è già attiva torna al sottofondo
+$('idmBtn').onclick = () => setSound(1, sound.on && sound.idm ? 'ambiente' : 'idm');
 syncSound();
 // i testi fissi li riscrive setLang, qui quelli che dipendono dallo stato
 function syncLang() {
@@ -137,7 +152,7 @@ $('restart').onclick = () => load(st.scene);
 $('undo').onclick = undo;
 
 function load(key) {
-  st.scene = key; loadScene(sim, key); select(null); cam.follow = null; history.length = 0; $('undo').disabled = true;
+  dropStroke(); st.scene = key; loadScene(sim, key); select(null); cam.follow = null; history.length = 0; $('undo').disabled = true;
   R.reset(1 + Object.keys(SCENES).indexOf(key) * 2.37); acc = 0; alpha = 1;
   const v = SCENES[key].view; cam.x = 0; cam.y = 0; cam.zoom = cam.tz = Math.min(cam.h / v, cam.w / (v * 1.05));
   $('sceneName').textContent = tr(SCENES[key].label);
@@ -145,7 +160,10 @@ function load(key) {
   hint(tr(SCENES[key].hint)); setPlaying(true);
 }
 function remember() { history.push(sim.save()); if (history.length > 14) history.shift(); $('undo').disabled = false; }
+// annulla e nuovo scenario interrompono il tratto in corso, che altrimenti continuerebbe senza poterlo annullare
+function dropStroke() { if (st.drag?.kind === 'spray') st.drag = null; }
 function undo() {
+  dropStroke();
   const s = history.pop(); if (!s) return;
   const id = st.sel?.id, f = cam.follow?.id; sim.restore(s); $('undo').disabled = !history.length;
   const all = [...sim.all()]; select(all.find(b => b.id === id) || null); cam.follow = all.find(b => b.id === f) || null; syncFollow();
@@ -187,6 +205,13 @@ function act(k) {
   const b = st.sel; if (!b) return;
   if (k === 'follow') { cam.follow = cam.follow === b ? null : b; syncFollow(); return; }
   if (k === 'orbit' && !sim.dominant(b.x, b.y, b)) { hint(tr('Qui non c’è nessun corpo attorno a cui orbitare.'), 3000); return; }
+  if (k === 'rings') {
+    const { no, tide } = rings(sim, b, remember), V = { a: tr(b.name), b: tide && tr(tide.name) };
+    if (no === 'limit') limitHint();
+    else if (no) hint(no === 'small' ? tr('{a} è troppo piccolo per avere anelli.', V) : no === 'full' ? tr('{a} ha già tutti gli anelli che può avere.', V) : tr('Troppo vicino al bordo dello spazio simulato.'), 3000);
+    else if (tide) hint(tr('{b} è vicino: la sua marea disperderà presto l’anello di {a}.', V), 4500);
+    return;
+  }
   remember();
   if (k === 'stop') sim.setVelocity(b, 0, 0);
   else if (k === 'orbit') {
@@ -228,6 +253,10 @@ gl.addEventListener('pointerdown', e => {
     const b = sim.pick(w.x, w.y, (touch ? 18 : 8) / cam.zoom);
     if (b) { select(b); st.drag = { ...base, kind: 'move', b }; } else st.drag = { ...base, kind: 'pan', empty: true };
   } else st.drag = { ...base, kind: st.tool };
+  if (st.tool === 'spray') Object.assign(st.drag, {
+    stroke: new Stroke(sim, { key: st.mat, R: st.width / 2, cover: st.cover, orbit: st.orbit, before: remember }),
+    todo: [[w.x, w.y]], at: [e.clientX, e.clientY], touch: e.pointerType === 'touch', t0: performance.now(),
+  });
 });
 gl.addEventListener('pointermove', e => {
   if (ptr.has(e.pointerId)) ptr.set(e.pointerId, [e.clientX, e.clientY]);
@@ -243,6 +272,8 @@ gl.addEventListener('pointermove', e => {
   if (!D.moved && Math.hypot(e.clientX - D.sx, e.clientY - D.sy) > 5) { D.moved = true; if (D.kind === 'move') remember(); if (D.kind === 'pan') { if (cam.follow) { cam.follow = null; syncFollow(); } gl.style.cursor = 'grabbing'; } }
   if (!D.moved) return;
   if (D.kind === 'pan') { cam.x -= dx; cam.y -= dy; cam.x = clamp(cam.x, -WORLD, WORLD); cam.y = clamp(cam.y, -WORLD, WORLD); return; }
+  // il segmento va da schermo a schermo: se la vista segue un corpo, il suo moto non conta come tratto
+  if (D.kind === 'spray') { const a = toWorld(...D.at); D.todo.push([a.x, a.y, w.x, w.y]); D.at = [e.clientX, e.clientY]; }
   D.cx = w.x; D.cy = w.y;
   if (D.kind === 'move' && D.b.alive) sim.translate(D.b, dx, dy);
 });
@@ -253,6 +284,7 @@ const end = e => {
   const w = toWorld(e.clientX, e.clientY);
   if (D.kind === 'pan' && D.empty && !D.moved) select(null);
   else if (D.kind === 'create') launch(D, w);
+  else if (D.kind === 'spray') spray(D, true);
   else if (D.kind === 'explode') {
     remember();
     const b = sim.pick(w.x, w.y, 14 / cam.zoom);
@@ -266,6 +298,19 @@ const end = e => {
 gl.addEventListener('pointerup', end); gl.addEventListener('pointercancel', end);
 gl.addEventListener('pointerleave', () => { if (!st.drag) st.mouse = null; });
 
+// Deposita la parte di tratto in attesa. Al tocco aspetta un attimo prima di cominciare: se arriva il secondo dito era un pizzico,
+// e il tratto si perde senza aver lasciato nulla
+const PINCH_WAIT = 220;
+function spray(D, end) {
+  if (!end && D.touch && !(D.moved && performance.now() - D.t0 > PINCH_WAIT)) return;
+  const S = D.stroke;
+  for (const q of D.todo) if (q.length === 2) S.dab(...q); else S.line(...q);
+  D.todo.length = 0;
+  if (S.full && D.told !== 'full') { D.told = 'full'; limitHint(); }
+  else if (S.edge && !D.told) { D.told = 'edge'; hint(tr('Troppo vicino al bordo dello spazio simulato.'), 3000); }
+}
+const limitHint = () => hint(tr('Limite di {n} granelli raggiunto: elimina qualcosa o riduci la massa.', { n: fmt(sim.max, 0) }), 4000);
+
 function launchVelocity(D) {
   const T = TYPES[st.type], m = massOf(st.type, st.size[st.type]);
   if (D.moved) return { vx: (D.cx - D.x) / VEL, vy: (D.cy - D.y) / VEL };
@@ -273,7 +318,7 @@ function launchVelocity(D) {
 }
 function launch(D) {
   const T = TYPES[st.type], size = st.size[st.type];
-  if (!T.hole && sim.n + size > sim.max) { hint(tr('Limite di {n} granelli raggiunto: elimina qualcosa o riduci la massa.', { n: fmt(sim.max, 0) }), 4000); return; }
+  if (!T.hole && sim.n + size > sim.max) { limitHint(); return; }
   if (Math.max(Math.abs(D.x), Math.abs(D.y)) > WORLD - 150) { hint(tr('Troppo vicino al bordo dello spazio simulato.'), 3000); return; }
   remember();
   const v = launchVelocity(D);
@@ -293,7 +338,7 @@ addEventListener('keydown', e => {
   if (t) setTool(t[0]);
   else if (k === ' ') { e.preventDefault(); if (!e.repeat) setPlaying(!st.playing); }
   else if (k === ',') setSpeed(Math.log2(st.speed) - .5); else if (k === '.') setSpeed(Math.log2(st.speed) + .5);
-  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'v') $('forceBtn').click(); else if (k === 'm') $('soundBtn').click(); else if (k === 'h') $('helpBtn').click(); else if (k === 's') gallery(true);
+  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'v') $('forceBtn').click(); else if (k === 'm') $('soundBtn').click(); else if (k === 'i') $('idmBtn').click(); else if (k === 'h') $('helpBtn').click(); else if (k === 's') gallery(true);
   else if (k === 'f') act('follow'); else if (k === 'delete' || k === 'backspace') act('delete');
   else if (k === 'c') for (const q of document.querySelectorAll('header,#view,footer')) q.hidden = !q.hidden;
   else if (k === 'escape') { select(null); menu($('helpBtn'), $('help'), false); setTool('select'); }
@@ -386,6 +431,11 @@ function overlay(frame) {
       else if (v.center && st.mouse) label(tr('orbita {a}', { a: tr(v.center.name) }), x, y - rr * cam.zoom - 12);
     }
   }
+  if (st.tool === 'spray' && st.mouse && !pinch && (!D || D.kind === 'spray')) {
+    const [x, y] = st.mouse, T = SPRAY[st.mat], r = Math.max(3, st.width / 2 * cam.zoom), w = toWorld(x, y), o = st.orbit && !D && sim.dominant(w.x, w.y);
+    ctx.fillStyle = T.sw[0] + '22'; ctx.strokeStyle = T.sw[0]; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill(); ctx.stroke();
+    if (o) label(tr('orbita {a}', { a: tr(o.name) }), x, y - r - 12);
+  }
   if (D?.kind === 'slice') {
     const [x0, y0] = toScreen(D.x, D.y), [x1, y1] = toScreen(D.cx, D.cy);
     const g = ctx.createLinearGradient(x0, y0, x1, y1); g.addColorStop(0, 'rgba(255,138,102,0)'); g.addColorStop(.15, '#ff8a66'); g.addColorStop(1, '#fff3e6');
@@ -444,8 +494,9 @@ function tick(now, forced) {
   const real = Math.min(.05, (now - last) / 1000 || .016); last = now; frame++;
   fit();
   // mentre si mira il tempo rallenta, così un bersaglio in movimento resta afferrabile
-  const D = st.drag, aim = D && (D.kind === 'vel' || D.kind === 'create' || (D.kind === 'move' && D.moved) || D.kind === 'slice');
+  const D = st.drag, aim = D && (D.kind === 'vel' || D.kind === 'create' || (D.kind === 'move' && D.moved) || D.kind === 'slice' || D.kind === 'spray');
   st.slow += ((aim ? .08 : 1) - st.slow) * Math.min(1, real * 9);
+  if (D?.kind === 'spray') spray(D);
   let steps = 0;
   if (st.playing) {
     const want = real * st.speed * st.slow; acc += want;

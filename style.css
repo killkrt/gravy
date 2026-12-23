@@ -52,7 +52,7 @@ dt{color:var(--ink);font-weight:500}dd{margin:0;color:var(--soft)}
 #iKind{color:var(--soft);font-size:15px;margin-bottom:8px}
 label{display:flex;justify-content:space-between;font-size:15px;color:var(--soft);margin-top:6px}label output{color:var(--ink)}
 .acts{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:10px}
-.acts button{border:1px solid var(--line)}
+.acts button{border:1px solid var(--line)}.acts [data-act=rings]{grid-column:1/-1}
 .hot{color:var(--hot)}
 
 input[type=range]{appearance:none;-webkit-appearance:none;width:100%;height:30px;margin:0;background:none;cursor:pointer}
@@ -69,7 +69,7 @@ footer>*{pointer-events:auto}
 #time{display:grid;grid-template-columns:44px 1fr 46px;align-items:center;gap:8px}
 #play{padding:0;display:grid;place-items:center}
 #tools{display:flex;gap:4px}
-#tools button{display:flex;align-items:center;gap:8px;padding:0 14px}
+#tools button{display:flex;align-items:center;gap:8px;padding:0 14px}#tools svg{flex:none}
 #stat{color:var(--soft);font-size:14px;text-align:right;font-variant-numeric:tabular-nums;line-height:1.25}
 #ctx{display:flex;align-items:center;gap:14px;padding:8px 14px;max-width:100%}
 #ctx:empty{display:none}
@@ -81,9 +81,10 @@ footer>*{pointer-events:auto}
 #fail{position:fixed;inset:0;display:grid;place-content:center;gap:10px;padding:24px;background:#030606;max-width:none;text-align:center}
 #fail p{max-width:46ch}
 
-@media(max-width:980px){
+@media(max-width:1070px){
   #dock{grid-template-columns:170px auto}#stat{display:none}
 }
+@media(max-width:840px){#tools button{padding:0 8px;gap:6px}}
 @media(max-width:760px){
   header{left:14px;top:10px;flex-wrap:wrap;gap:0 6px}h1{font-size:26px}#view{top:8px;right:6px;gap:0}
   #sceneBtn{font-size:15px;padding:0 8px}
@@ -92,15 +93,16 @@ footer>*{pointer-events:auto}
   #ctx{flex-wrap:wrap;justify-content:center;gap:8px;width:100%}
   #types{max-width:100%}
   #insp{top:62px;translate:none;right:10px;width:min(238px,calc(100vw - 20px));padding:12px 14px}
-  #insp input{height:24px}.acts{gap:4px}.acts button{padding:0 4px;font-size:15px;min-height:40px}
+  #insp input{height:24px}.acts{gap:4px;margin-top:6px}.acts button{padding:0 4px;font-size:15px;min-height:40px}
   #hint{top:104px;font-size:16px}
+  body:has(#insp:not([hidden])) #hint{top:auto;bottom:146px;z-index:2;background:var(--panel);border-radius:var(--r);padding:8px 14px}   /* sotto l'ispettore non si leggerebbe */
 }
 @media(max-width:500px){   /* il nome dello scenario va a capo: accanto ai pulsanti non ci sta */
-  header{flex-direction:column;align-items:flex-start;gap:0}#sceneBtn{margin-left:-8px}#insp{top:88px}#view button{width:39px}
+  header{flex-direction:column;align-items:flex-start;gap:0}#sceneBtn{margin-left:-8px}#insp{top:88px}#view button{width:min(39px,calc((100vw - 90px)/8))}
 }
 @media(max-width:560px){   /* schede in riga: più scenari in vista senza scorrere */
   #cards{grid-template-columns:1fr;gap:10px}#cards button{display:grid;grid-template-columns:38% 1fr;grid-template-rows:auto 1fr;padding:0;min-height:88px}
   #cards canvas{grid-row:1/3;height:100%;aspect-ratio:auto;object-fit:cover}#cards b{font-size:17px}#cards small{font-size:14px;padding-bottom:10px}#scenes .top{flex-wrap:wrap;gap:0 4px}#scenes .top>div{display:contents}#scenes .top p{font-size:16px;order:1;flex:0 0 100%}
 }
-@media(max-width:420px){#tools svg{display:none}#tools button{flex:1;justify-content:center}}
+@media(max-width:530px){#tools{gap:2px}#tools svg{display:none}#tools button{flex:1 1 auto;justify-content:center;padding:0 2px}}   /* cinque strumenti: solo i nomi, larghi quanto serve */
 @media(prefers-reduced-motion:reduce){#hint,#cards button{transition:none}}

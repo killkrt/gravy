@@ -730,10 +730,10 @@ export class Sim {
     this.bodies = s.bodies; this.holes = s.holes; this.shocks = s.shocks; this.plan = s.plan; this.events.length = 0;
   }
 
-  // corpo che domina gravitazionalmente un punto
-  dominant(x, y, except) {
+  // corpo che domina gravitazionalmente un punto, fra quelli in `from`
+  dominant(x, y, except, from = this.all()) {
     let best = null, bg = 0;
-    for (const b of this.all()) {
+    for (const b of from) {
       if (b === except) continue;
       const d = Math.hypot(b.x - x, b.y - y);
       if (d < b.R * 0.9) continue;
@@ -768,8 +768,8 @@ export class Sim {
     return { parts, fx: fx + lx, fy: fy + ly };
   }
 
-  circular(x, y, except, m = 0, dir = 1) {
-    const c = this.dominant(x, y, except);
+  circular(x, y, except, m = 0, dir = 1, from) {
+    const c = this.dominant(x, y, except, from);
     if (!c) return null;
     const dx = x - c.x, dy = y - c.y, d = Math.hypot(dx, dy), v = orbitSpeed(c, d, m) * dir;
     return { vx: c.vx - dy / d * v, vy: c.vy + dx / d * v, center: c };
