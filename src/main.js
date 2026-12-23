@@ -124,7 +124,7 @@ const toggle = (id, k) => { st[k] = !st[k]; $(id).setAttribute('aria-pressed', s
 $('gridBtn').onclick = () => toggle('gridBtn', 'grid');
 $('trailBtn').onclick = () => toggle('trailBtn', 'trails');
 $('forceBtn').onclick = () => { toggle('forceBtn', 'forces'); if (st.forces) hint(tr('Frecce azzurre: l’attrazione di ogni altro corpo. Freccia arancione: la risultante.')); };
-const SOUNDS = { 1: 'Suoni: sottofondo ed effetti', 2: 'Suoni: solo effetti', 0: 'Suoni: spenti', idm: 'Suoni: IDM, il ritmo lo fanno i corpi' };
+const SOUNDS = { 1: 'Suoni: sottofondo ed effetti', 2: 'Suoni: solo effetti', 0: 'Suoni: spenti', idm: 'Suoni: IDM, la suonano i corpi' };
 const soundMode = () => !sound.on ? 0 : sound.music ? 1 : 2;
 const soundText = () => tr(SOUNDS[sound.on && sound.idm ? 'idm' : soundMode()]);
 const syncSound = () => { const b = $('soundBtn'); b.dataset.mode = soundMode(); b.title = soundText() + ' (M)'; b.setAttribute('aria-label', soundText()); $('idmBtn').setAttribute('aria-pressed', sound.on && sound.idm); };

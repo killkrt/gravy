@@ -1,47 +1,71 @@
 // La partitura della modalità IDM: legge i corpi in scena e a ogni sedicesimo dice che cosa suonare. Nessun suono qui: lo fa idm.js.
-//  - il corpo più massiccio è la batteria e il basso; le stelle tengono gli accordi
+// È musica scura e senza batteria: il passo si sente solo dall'intreccio delle frasi.
+//  - il corpo più massiccio è il basso, lungo e profondo; le stelle tengono gli accordi
 //  - ogni altro corpo ripete una frase tutta sua, lunga un numero di passi diverso dalle altre: insieme fanno un poliritmo.
 //    L'orbita fa ruotare la frase, e ogni sedicesimo di giro suona un accento e ne cambia una nota
-//  - l'attrazione che un corpo subisce infittisce la sua frase, e la nota di chi lo attrae ne modula il timbro
-//  - il calore sporca, le onde gravitazionali fanno balbettare tutto, esplosioni e fusioni interrompono il ritmo e lo fanno ripartire
+//  - di che granelli è fatto il suono di un corpo lo decide il corpo stesso, istante per istante: vedi traits
+//  - a ogni cresta le onde gravitazionali fanno parlare la gola (growl.js); esplosioni e fusioni zittiscono le frasi: resta il basso, poi una marea le riporta
 import { clamp } from './physics.js';
+import { MOODS } from './growl.js';
 
-const TAU = 2 * Math.PI, KEEP = 3, SECTORS = 16;
+const TAU = 2 * Math.PI, KEEP = 3, SECTORS = 16, TOP = 19;
 export const SLOTS = 8;
+// La, Si, Do, Mi, Fa: minore, con due semitoni che stridono. Cinque note per ottava; grado 0 = La grave
+const SCALE = [0, 2, 3, 7, 8];
+export const pitch = d => 55 * 2 ** ((12 * Math.floor(d / 5) + SCALE[((d % 5) + 5) % 5]) / 12);
 const LENGTHS = [16, 12, 10, 14, 7, 9, 11, 5];          // passi della frase di ogni voce
-const ROOTS = [0, 0, 1, -1, -2, -2, 2, -1];             // gradi del basso: La, Do, Sol, Mi, Re
-const LEAPS = [0, 0, 1, 2, 2, 4, 5, 5, 7, -1, -3];      // salti possibili dentro una frase
-// probabilità di ogni colpo nella battuta: se ne estrae un disegno, che resta per quattro battute
-const KICK = [1, 0, 0, .15, 0, .1, .55, .1, 0, .25, .75, 0, 0, .3, .1, .2], SNARE = [0, 0, 0, .05, 1, 0, .1, .35, 0, .3, 0, .1, .95, 0, .15, .35];
-export const euclid = (k, n, i) => ((i * k) % n + n) % n < k;     // k colpi distribuiti il più uniformemente possibile su n passi
-const fit = d => { while (d > 27) d -= 5; return d; };            // sopra i 2,5 kHz si scende di un'ottava
-export const bpm = flow => 92 * Math.sqrt(flow);                  // il tempo della simulazione, attenuato: da 23 a 184
+const LEAPS = [0, 0, 0, 1, -1, 2, -2, 3, 5, -3];        // salti possibili dentro una frase
+// basso e accordo: La minore con la nona, Fa con la quarta aumentata, Mi con la seconda minore, La sospeso su Fa, Do
+const AM = [0, [5, 8, 11, 12]], F = [-1, [4, 7, 10, 11]], E = [-2, [3, 6, 9, 11]], AF = [0, [3, 7, 9, 11]], C = [2, [6, 8, 10, 14]];
+const CHORDS = [AM, F, AM, E, AF, F, C, E];
+const GROWLS = [[0, 6, 11], [0, 3, 8, 14], [2, 8, 10], [0, 7, 12], [0, 10]];   // passi della battuta in cui la gola può parlare, se l'onda è forte
+const DENSITY = [.7, 1, .4, .85];                       // quanto sono fitte le frasi, otto battute alla volta
+export const euclid = (k, n, i) => ((i * k) % n + n) % n < k;     // k note distribuite il più uniformemente possibile su n passi
+const fit = d => { while (d > TOP) d -= 5; while (d < 0) d += 5; return d; };   // fra 55 e 700 Hz, saltando d'ottava
+export const bpm = flow => 66 * Math.sqrt(flow);                  // il tempo della simulazione, attenuato: da 16 a 132
+
+// I granelli di un corpo, chiesti di nuovo a ogni fotogramma. v è la sua voce, sun il corpo che domina.
+//  attrazione -> quanti al secondo          raggio -> quanto durano e quanto si allargano
+//  angolo d'orbita e rotazione -> il punto della materia sonora da cui si pescano
+//  velocità -> quanto sono brillanti        calore -> quanto si sparpagliano e si scordano
+//  si avvicina a chi lo attrae -> intonazione che sale; se ne allontana -> scende, e i granelli suonano al contrario
+export function traits(v, sun) {
+  const b = v.b, o = v.by?.b || sun || b, dx = b.x - o.x, dy = b.y - o.y, vx = b.vx - o.vx, vy = b.vy - o.vy, away = b === o ? 0 : (dx * vx + dy * vy) / (Math.hypot(dx, dy) + 1), hot = clamp(((b.heat || 0) - (v.role === 'star' ? 1 : .15)) / .9, 0, 1);
+  const angle = b === o ? 0 : Math.atan2(dy, dx) / TAU;
+  return {
+    density: 7 + 34 * v.pull ** 1.3, size: clamp(.05 + b.R / 700, .06, .26), pos: angle + v.scan, spray: .03 + .5 * hot, wobble: 5 + 140 * hot ** 1.5,
+    bright: clamp(Math.hypot(vx, vy) / 260, 0, 1), bend: clamp(-away * .6, -90, 90), back: away > 12, wide: clamp(b.R / 160, .1, .8), hot,
+  };
+}
+// di che cosa è fatto il prossimo granello: la composizione del corpo fa da probabilità
+export function stuffOf(b, r) { return b.hole ? 'hole' : r < b.star / b.count ? 'star' : r < (b.star + b.ice) / b.count ? 'ice' : b.count > 90 ? 'planet' : 'rock'; }
 
 export class Score {
   constructor(random = Math.random) {
-    this.random = random; this.voices = Array(SLOTS).fill(null); this.sun = null; this.step = 0; this.root = 0;
-    this.slow = .06; this.wave = 0; this.grit = 0; this.gritPan = 0; this.eaten = 0; this.zapPan = 0; this.drive = 0;
-    this.hold = 0; this.loop = null; this.past = []; this._deal();
+    this.random = random; this.voices = Array(SLOTS).fill(null); this.sun = null; this.step = 0; this.chord = AM; this.root = 0;
+    this.slow = .06; this.wave = 0; this.grit = 0; this.gritPan = 0; this.eaten = 0; this.sinkPan = 0; this.drive = 0;
+    this.hold = 0; this.tide = false; this.side = 0; this.crest = false; this.talk = GROWLS[0]; this.breath = 0;
   }
   _pick(a) { return a[(this.random() * a.length) | 0]; }
-  _deal() { const roll = (p, k = 1) => p.map(v => this.random() < v * k ? .75 + .25 * v : 0); this.kick = roll(KICK); this.snare = roll(SNARE); this.hatLen = this._pick([3, 5, 6, 7]); }
 
   // ------------------------------------------------------------------- ascolto
   // a ogni fotogramma: quanto è nuova l'onda che attraversa la vista (come in ripple.js, a un'onda continua ci si abitua)
-  listen(stir, dt) {
+  // sway: oscillazione media ai due lati dello schermo; quando cambia segno arriva una cresta
+  listen(stir, dt, sway = 0) {
     const ref = .1 + .9 * this.slow, aim = stir ** 3 / (stir ** 3 + ref ** 3);
     this.slow += (stir - this.slow) * Math.min(1, dt / 14);
     this.wave += (aim - this.wave) * (1 - Math.exp(-dt / (aim > this.wave ? .05 : .7)));
+    if (Math.abs(sway) > .02 && Math.sign(sway) !== this.side) { this.crest = this.side !== 0; this.side = Math.sign(sway); }
     this.grit *= Math.exp(-dt * 5);
   }
   spark(s, pan, gain) { this.grit += Math.min(2.5, (s / 200) ** 1.5) * gain; this.gritPan = pan; }
-  accrete(n, pan) { this.eaten += n; this.zapPan = pan; }
-  // il ritmo tace per `steps` passi, poi rientra con una rullata
-  stop(steps) { this.hold = Math.max(this.hold, steps); this.loop = null; }
+  accrete(n, pan) { this.eaten += n; this.sinkPan = pan; }
+  // le frasi tacciono per `steps` passi, mentre una marea sale fino al loro rientro
+  stop(steps) { this.hold = Math.max(this.hold, steps); }
 
   _role(b) { return b.hole ? 'hole' : b.star > b.count / 2 ? 'star' : b.ice > b.count / 2 ? 'ice' : b.count > 90 ? 'planet' : 'rock'; }
   _degree(m) {
-    let d = clamp(Math.round(14 - 2.6 * Math.log10(m / 1e6)), 7, 19);
+    let d = clamp(Math.round(10 - 2.6 * Math.log10(m / 1e6)), 4, 14);
     while (this.voices.some(v => v && v.deg === d)) d++;
     return d;
   }
@@ -51,11 +75,11 @@ export class Score {
     const list = [...holes, ...bodies.filter(b => b.count > 14)].filter(b => b.alive).sort((a, b) => b.m - a.m), near = new Set(list.slice(0, SLOTS + KEEP));
     const had = this.voices.some(Boolean); this.sun = list[0] || null;
     this.voices = this.voices.map(v => v && near.has(v.b) ? v : null);
-    if (had && !this.voices.some(Boolean)) { this.step = 0; this.loop = null; this.hold = 0; this.past.length = 0; this._deal(); }   // scena nuova, brano nuovo
+    if (had && !this.voices.some(Boolean)) { this.step = 0; this.breath = 0; this.hold = 0; this.tide = false; }   // scena nuova, brano nuovo
     for (const b of list.slice(0, SLOTS)) {
       if (this.voices.some(v => v?.b === b)) continue;
       const slot = this.voices.indexOf(null); if (slot < 0) break;
-      this.voices[slot] = { b, slot, deg: this._degree(b.m), len: LENGTHS[slot], cell: Array.from({ length: 8 }, () => this._pick(LEAPS)), sector: null, center: null, turn: 0 };
+      this.voices[slot] = { b, slot, deg: this._degree(b.m), len: LENGTHS[slot], cell: Array.from({ length: 8 }, () => this._pick(LEAPS)), sector: null, center: null, turn: 0, scan: this.random() };
     }
     let motion = 0, mass = 0;
     for (const v of this.voices) {
@@ -77,73 +101,58 @@ export class Score {
   }
 
   // ------------------------------------------------------------------ un passo
-  // Colpi: { k: tipo, at: ritardo in passi da 0 a 1, v: forza, ... }
+  // Suoni: { k: tipo, at: ritardo in passi da 0 a 1, v: forza, d: grado, len: durata in passi, ... }
   next() {
-    const R = this.random, i = this.step++, s = i % 16, bar = Math.floor(i / 16), L = this.loop;
-    let out;
-    if (L && L.left > 0) {
-      // balbettio: gli ultimi passi si ripetono, sempre più stretti e più acuti, mentre il tempo continua a scorrere sotto
-      const j = L.n++, from = L.steps[j % L.steps.length], up = L.climb * Math.floor(j / L.steps.length); L.left--;
-      out = from.map(h => ({ ...h, v: h.v * .9, d: h.d === undefined ? h.d : fit(h.d + up), rate: (h.rate || 1) * 1.06 ** up }));
-      if (L.steps.length === 1) out = out.flatMap(h => [{ ...h, at: h.at / 2 }, { ...h, at: h.at / 2 + .5, v: h.v * .7 }]);
-    } else {
-      out = this._play(s, bar, i); this.loop = null;
-      this.past.push(out.filter(h => h.k !== 'pad')); if (this.past.length > 4) this.past.shift();
-      const n = this._pick([1, 2, 2, 3]);
-      if (s % 2 && !this.hold && this.past.length >= n && R() < .5 * (this.wave - .15)) this.loop = { steps: this.past.slice(-n), left: this._pick([3, 4, 6, 8]), n: 0, climb: this._pick([0, 0, 1, -1]) };
-    }
-    // urti e materia inghiottita: polvere di colpi, tanto più fitta quanto più lo sciame è vivo
+    const R = this.random, i = this.step++, s = i % 16, bar = Math.floor(i / 16);
+    const out = [...this._bed(s, bar, i), ...this._phrases(s, bar, i), ...this._growl(s, i)];
+    // urti e materia inghiottita: polvere di granelli, e toni che sprofondano
     const live = clamp((this.grit - 2) / 9, 0, 1);
-    for (let q = 0; q < 4; q++) if (R() < live * .8) out.push({ k: 'tick', at: q / 4, v: .3 + .7 * R() * live, d: 20 + ((R() * 12) | 0), pan: clamp(this.gritPan + R() - .5, -1, 1) });
-    if (this.eaten) { out.push({ k: 'zap', at: this._pick([0, .25, .5]), v: Math.min(1, .3 + .1 * Math.sqrt(this.eaten)), d: this._pick([5, 7, 8, 10]) + this.root, pan: this.zapPan }); this.eaten = 0; }
+    for (let q = 0; q < 2; q++) if (R() < live * .7) out.push({ k: 'dust', at: q / 2 + .4 * R(), v: .3 + .7 * R() * live, d: 9 + ((R() * 10) | 0), pan: clamp(this.gritPan + R() - .5, -1, 1) });
+    if (this.eaten && i % 3 === 0) { out.push({ k: 'sink', at: this._pick([0, .25, .5]), v: Math.min(1, .3 + .1 * Math.sqrt(this.eaten)), d: this._pick([0, 3, 5, 7]) + this.root, pan: this.sinkPan }); this.eaten = 0; }
     return out;
   }
 
-  _play(s, bar, i) {
-    const R = this.random, out = [], add = h => out.push(h), all = this.voices.filter(Boolean); if (!all.length) return out;
-    const sun = all.find(v => v.b === this.sun) || all[0], chief = all.find(v => v !== sun) || sun, section = Math.floor(bar / 8) % 4;
-    if (!s) {
-      // l'armonia segue l'orbita del secondo corpo per massa
-      this.root = ROOTS[(((Math.floor(chief.turn / TAU * 8) + Math.floor(bar / 4)) % 8) + 8) % 8];
-      if (bar && bar % 4 === 0) this._deal();
-    }
-    const root = this.root, busy = Math.max(this.drive, .5 * this.wave), fill = bar % 4 === 3 && s >= 12;
-
-    // accordi: due battute ciascuno, divisi fra le stelle; se non ce ne sono, li tiene chi domina
+  // ciò che non si ferma mai: accordi e basso, due battute ciascuno
+  _bed(s, bar, i) {
+    const out = [], all = this.voices.filter(Boolean); if (!all.length) return out;
+    const sun = all.find(v => v.b === this.sun) || all[0], chief = all.find(v => v !== sun) || sun;
+    // l'armonia segue l'orbita del secondo corpo per massa, e cambia ogni quattro battute
+    if (i % 64 === 0) { this.chord = CHORDS[(((Math.floor(chief.turn / TAU * 8) + bar / 4) % 8) + 8) % 8]; this.root = this.chord[0]; }
+    const heavy = sun.b.hole ? 1 : clamp(Math.log10(sun.b.m / 1e6) / 1.6, 0, .9), bass = (d, len, v) => out.push({ k: 'bass', at: 0, v, d, len, heavy, dirt: sun.dirt, open: Math.max(this.drive, .5 * this.wave) });
     if (i % 32 === 0) {
+      // gli accordi si dividono fra le stelle; se non ce ne sono, li tiene chi domina
       const who = all.filter(v => v.role === 'star'); if (!who.length) who.push(sun);
-      [5, 7, 8, 11].forEach((d, n) => { const v = who[n % who.length]; add({ k: 'pad', at: 0, slot: v.slot, d: root + d, v: v.role === 'star' ? 1 : .6, len: 32, open: v.pull, dark: v.b.hole }); });
-    }
+      this.chord[1].forEach((d, n) => { const v = who[n % who.length]; out.push({ k: 'pad', at: 0, d, v: v.role === 'star' ? 1 : .8, len: 32, open: v.pull, dark: v.b.hole }); });
+      bass(this.root, 32, 1);
+    } else if (s === 10 && bar % 2 && this.random() < .4) bass(this.root + this._pick([3, 5, 1]), 7, .6);
+    return out;
+  }
 
-    // batteria e basso
+  // le onde: ogni cresta è un verso lungo; fra una e l'altra, se l'onda è forte, la gola risponde con versi brevi. Fra due versi riprende fiato
+  _growl(s, i) {
+    const R = this.random, p = clamp((this.wave - .12) / .5, 0, 1), crest = this.crest;
+    if (!s) this.talk = this._pick(GROWLS);
+    if (!p || !this.sun) { this.crest = false; return []; }
+    if (i < this.breath || !(crest || (this.talk.includes(s) && R() < .12 + .6 * p))) return [];
+    const len = crest ? this._pick([5, 6, 8]) : this._pick([2, 2, 3, 4]); this.crest = false; this.breath = i + len + this._pick([2, 3, 5]);
+    return [{ k: 'growl', at: 0, v: (crest ? 1 : .6 + .25 * R()) * (.45 + .55 * p), d: this.root + this._pick([0, 0, 0, 0, 1, 3, 5]), len, mood: (R() * MOODS) | 0, power: p }];
+  }
+
+  // le frasi dei corpi; con tante voci ciascuna si dirada
+  _phrases(s, bar, i) {
+    const R = this.random, out = [], all = this.voices.filter(Boolean); if (!all.length) return out;
     if (this.hold) {
-      if (--this.hold < 4) for (let q = 0; q < 4; q++) add({ k: 'snare', at: q / 4, v: .25 + .15 * (4 - this.hold) * (q + 1) / 4, rate: 1 + .12 * (3 - this.hold) + .03 * q });
-      if (!this.hold) this.landing = true;
-    } else {
-      const breath = section === 2 && bar % 8 < 4, k = this.landing ? 1 : breath ? 0 : this.kick[s], heavy = sun.b.hole ? 1 : clamp(Math.log10(sun.b.m / 1e6) / 1.6, 0, .9);
-      if (k) add({ k: 'kick', at: 0, v: k, heavy });
-      if (this.landing) { add({ k: 'crash', at: 0, v: 1 }); this.landing = false; }
-      if (this.kick[s] || (s % 4 === 3 && R() < .3)) add({ k: 'bass', at: 0, v: breath ? .6 : 1, d: root + (R() < .14 ? 5 : R() < .1 ? 3 : 0), len: this._pick([1, 2, 2, 3]), dirt: sun.dirt, open: .3 + .7 * busy });
-      const sn = section === 3 ? (s === 8 ? 1 : this.snare[s] * .4) : this.snare[s];
-      if (bar > 0 && sn && !breath) add({ k: 'snare', at: 0, v: sn > .95 ? 1 : .35 * sn + .1, rate: 1 });
-      if (fill && R() < .55) { const n = this._pick([2, 3, 4, 6]), dir = R() < .5 ? .06 : -.05; for (let q = 0; q < n; q++) add({ k: 'snare', at: q / n, v: .2 + .3 * q / n, rate: 1.1 + dir * q }); }
-      if (euclid(this.hatLen, 16, s) || R() < .15 + .45 * busy) {
-        const n = R() < .06 + .16 * busy ? this._pick([2, 3, 4]) : 1;
-        for (let q = 0; q < n; q++) add({ k: 'hat', at: q / n, v: (s % 4 === 2 ? .9 : .5) * (.7 + .3 * R()) * (1 - .15 * q), open: n === 1 && s % 8 === 6 && R() < .5 });
-      }
+      if (!this.tide) { this.tide = true; out.push({ k: 'tide', at: 0, v: 1, d: this.root, len: this.hold }); }
+      if (!--this.hold) this.tide = false;
+      for (const v of all) v.cross = false;
+      return out;
     }
-
-    // le frasi dei corpi; con tante voci ciascuna si dirada
-    const crowd = Math.min(1, Math.sqrt(3 / all.length));
+    const crowd = Math.min(1, Math.sqrt(3 / all.length)) * DENSITY[Math.floor(bar / 8) % 4];
     for (const v of all) {
-      const lead = v !== sun, k = Math.max(1, Math.round(v.len * (lead ? .18 + .42 * v.pull : .2) * crowd)), pos = (((i + Math.floor(v.turn / TAU * v.len)) % v.len) + v.len) % v.len;
+      const k = Math.max(1, Math.round(v.len * (v.b !== this.sun ? .14 + .34 * v.pull : .14) * crowd)), pos = (((i + Math.floor(v.turn / TAU * v.len)) % v.len) + v.len) % v.len;
       const hit = euclid(k, v.len, pos); if (!hit && !v.cross) continue;
-      const roll = R() < .03 + .25 * v.dirt + .2 * this.wave + (v.cross ? .3 : 0), n = roll ? this._pick([2, 3, 4]) : 1, bend = roll ? this._pick([0, 0, 1, -1]) : 0;
-      const d = fit(v.deg + v.cell[pos % 8] + root + (v.role === 'ice' ? 10 : v.role === 'rock' ? 5 : v.role === 'hole' ? -5 : 0));
-      for (let q = 0; q < n; q++) add({
-        k: 'note', role: v.role, slot: v.slot, at: q / n, v: (v.cross ? 1 : pos ? .55 + .2 * R() : .85) * (1 - .12 * q), d: d + bend * q,
-        len: n > 1 ? 1 / n : v.cross ? 3 : this._pick([1, 1, 2]), mod: v.by ? v.by.deg : v.deg + 5, pull: v.pull,
-      });
+      v.note = fit(v.deg + v.cell[pos % 8] + this.root + (v.role === 'ice' ? 5 : v.role === 'hole' ? -5 : 0));
+      out.push({ k: 'note', role: v.role, slot: v.slot, at: 0, v: v.cross ? 1 : pos ? .5 + .25 * R() : .85, d: v.note, len: v.cross ? 9 : this._pick([3, 5, 7]), pull: v.pull });
       v.cross = false;
     }
     return out;

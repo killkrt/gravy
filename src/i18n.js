@@ -49,7 +49,7 @@ export const EN = {
 
   // messaggi
   'Frecce azzurre: l’attrazione di ogni altro corpo. Freccia arancione: la risultante.': 'Blue arrows: the pull of each other body. Orange arrow: the net force.',
-  'Suoni: sottofondo ed effetti': 'Sound: ambience and effects', 'Suoni: solo effetti': 'Sound: effects only', 'Suoni: spenti': 'Sound: off', 'Suoni: IDM, il ritmo lo fanno i corpi': 'Sound: IDM, the bodies make the beat',
+  'Suoni: sottofondo ed effetti': 'Sound: ambience and effects', 'Suoni: solo effetti': 'Sound: effects only', 'Suoni: spenti': 'Sound: off', 'Suoni: IDM, la suonano i corpi': 'Sound: IDM, played by the bodies',
   'Lingua: italiano.': 'Language: English.',
   'Qui non c’è nessun corpo attorno a cui orbitare.': 'There is no body here to orbit around.',
   '{a} ora orbita attorno a {b}.': '{a} now orbits {b}.',

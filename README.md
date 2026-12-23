@@ -10,21 +10,29 @@ In italiano e in inglese: all'inizio segue la lingua del browser, poi si cambia 
 
 ## Modalità IDM
 
-Il pulsante con le barre, o il tasto I, sostituisce sottofondo ed effetti con un tappeto ritmico suonato dai corpi. Il resto dell'audio non cambia, e lo stesso comando lo riporta.
+Il pulsante con le barre, o il tasto I, sostituisce sottofondo ed effetti con una trama scura suonata dai corpi, senza batteria: il passo si sente solo dall'intreccio delle frasi. Il resto dell'audio non cambia, e lo stesso comando lo riporta.
 
 | Nella simulazione | Nel suono |
 | --- | --- |
-| corpo più massiccio | cassa e basso, più profondi quanto più pesa |
+| corpo più massiccio | basso lungo, che pulsa di più quanto più pesa |
 | stelle | accordi |
-| pianeti, asteroidi, comete, buchi neri | una frase ciascuno, con timbro proprio e lunghezza diversa |
+| ogni corpo | una nuvola di granelli sonori che mormora sempre, e una frase tutta sua, di lunghezza diversa dalle altre |
+| massa | nota |
+| composizione | materia dei granelli: ancia, metallo, vetro, coro o gola, mescolate in proporzione |
+| raggio | durata dei granelli e larghezza stereo |
+| velocità | brillantezza |
+| rotazione e angolo d'orbita | punto della materia da cui si pescano i granelli |
+| avvicinarsi, allontanarsi | intonazione che sale, oppure scende con i granelli al contrario |
 | orbita | fa ruotare la frase; ogni sedicesimo di giro suona un accento e ne cambia una nota |
 | orbita del secondo corpo per massa | armonia |
-| forza di attrazione | frase più fitta; la nota di chi attrae modula in frequenza la voce attratta |
-| calore | riduzione di bit |
-| onde gravitazionali | nastro che si stira, echi più lunghi, passi che balbettano |
-| urti e materia inghiottita | polvere di colpi intonati |
-| esplosioni e fusioni | il ritmo si ferma e rientra con una rullata |
-| velocità del tempo | tempo del brano, da 23 a 184 battiti al minuto; in pausa tace |
+| forza di attrazione | frase e granelli più fitti, alcuni dei quali prendono la nota di chi attrae |
+| calore | granelli sparpagliati e scordati, riduzione di bit |
+| onde gravitazionali | una gola: basso grosso e ringhiante, che cambia vocale seguendo il campo. Ha armoniche che anche un telefono riproduce |
+| urti fra granelli e frammenti | sassi: manciate di granelli duri, più gravi quanto più grosso è l'urto |
+| scontri fra corpi grandi | uno squarcio, con macerie che ricadono |
+| materia inghiottita | toni che sprofondano |
+| esplosioni e fusioni | uno squarcio copre tutto; le frasi tacciono e una marea le riporta |
+| velocità del tempo | tempo del brano, da 16 a 132 battiti al minuto; in pausa tace |
 
 ## Struttura
 
@@ -37,8 +45,10 @@ Il pulsante con le barre, o il tasto I, sostituisce sottofondo ed effetti con un
 | `src/renderer.js` | catena di rendering WebGL 2 |
 | `src/ripple.js` | onde gravitazionali nel sottofondo: intonazione piegata e basso frattale, guidati dal campo in vista |
 | `src/ambience.js` | sottofondo generativo: bordone, vento e una voce per ciascun corpo grande, modulata dalla sua orbita |
-| `src/score.js` | partitura della modalità IDM: dai corpi in scena ai colpi di ogni sedicesimo |
-| `src/idm.js` | voci ed effetti della modalità IDM: batteria, basso, accordi, una pista per corpo, nastro ed eco |
+| `src/grains.js` | sintesi granulare della modalità IDM: materie sonore e nuvole di granelli |
+| `src/growl.js` | la gola delle onde gravitazionali nella modalità IDM |
+| `src/score.js` | partitura della modalità IDM: dai corpi in scena alle note di ogni sedicesimo, e dalle proprietà di un corpo ai suoi granelli |
+| `src/idm.js` | voci ed effetti della modalità IDM: basso, accordi, una pista per corpo, eventi e sala |
 | `src/i18n.js` | versione inglese dei testi (l'italiano, scritto nel codice, fa da chiave) e cambio di lingua |
 | `src/audio.js` | effetti sonori sintetizzati con Web Audio |
 | `src/main.js` | ciclo, strumenti, interfaccia, scelta iniziale dello scenario |
