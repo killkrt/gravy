@@ -213,36 +213,6 @@ export class Sim {
     for (let k = 0; k < n; k++) { const i = ord[k]; sx[k] = x[i]; sy[k] = y[i]; sm[k] = m[i]; }
   }
 
-  // Accelerazione di gravità in `count` punti: pts = [x, y, ...] -> out = [gx, gy, ...].
-  // Non tocca lo stato della simulazione; `soft2` ammorbidisce i singoli granelli.
-  field(pts, out, count, lead = 0, soft2 = SOFT2) {
-    this._tree(lead);
-    const { nn, sx, sy, sm, tx, ty, tm, tq, ts, tskip, t0, t1, holes } = this;
-    for (let p = 0; p < count; p++) {
-      const X = pts[p * 2], Y = pts[p * 2 + 1];
-      let gx = 0, gy = 0, k = 0;
-      while (k < nn) {
-        const dx = tx[k] - X, dy = ty[k] - Y, d2 = dx * dx + dy * dy, reach = ts[k] * INV_THETA;
-        if (d2 > reach * reach) {
-          const i2 = 1 / (d2 + soft2), i3 = tm[k] * i2 * Math.sqrt(i2) * (1 + tq[k] * i2);
-          gx += dx * i3; gy += dy * i3;
-          k = tskip[k];
-        } else {
-          if (t0[k] >= 0) for (let j = t0[k], je = t1[k]; j < je; j++) {
-            const ex = sx[j] - X, ey = sy[j] - Y, i2 = 1 / (ex * ex + ey * ey + soft2), i3 = sm[j] * i2 * Math.sqrt(i2);
-            gx += ex * i3; gy += ey * i3;
-          }
-          k++;
-        }
-      }
-      for (const h of holes) {
-        const dx = h.x + h.vx * lead - X, dy = h.y + h.vy * lead - Y, i2 = 1 / (dx * dx + dy * dy + h.R * h.R * HOLE_SOFT), i3 = h.m * i2 * Math.sqrt(i2);
-        gx += dx * i3; gy += dy * i3;
-      }
-      out[p * 2] = gx; out[p * 2 + 1] = gy;
-    }
-  }
-
   gravity(lead = 0) {
     const { n, gx: x, gy: y, m, tq, ax, ay, ord, sx, sy, sm, tx, ty, tm, ts, tl, tskip, t0, t1, near, holes } = this;
     for (const h of holes) { h.ax = 0; h.ay = 0; }
@@ -668,6 +638,31 @@ export class Sim {
       if (g > bg) { bg = g; best = b; }
     }
     return best;
+  }
+
+  // Forze di gravità sul corpo b: `parts` ha un vettore per ogni altro corpo e uno (body: null) per l'insieme dei
+  // granelli sciolti; fx e fy sono la risultante. Fra corpi distinti non c'è altro: chi si tocca è un corpo solo.
+  // Granelli e pezzi piccoli a ridosso di b contano come parte di b: rimbalzano, e farebbero tremare i vettori.
+  forces(b) {
+    const { n, body, x, y, m } = this, parts = [], skin = b.hole ? 0 : b.R * 1.3 + 8, Q = b.hole ? -1.5 * HOLE_SOFT : 0.375, R2 = b.R * b.R;
+    let fx = 0, fy = 0, lx = 0, ly = 0;
+    // massa puntiforme più il primo termine dovuto all'estensione dei due corpi, simmetrico: azione = reazione
+    const pull = (dx, dy, M, q, min2) => { const d2 = Math.max(dx * dx + dy * dy, min2); return b.m * M / (d2 * Math.sqrt(d2)) * (1 + (Q * R2 + q) / d2); };
+    for (const o of this.all()) {
+      if (o === b) continue;
+      const dx = o.x - b.x, dy = o.y - b.y, o2 = o.R * o.R;
+      if (!o.hole && !b.hole && Math.min(o.count, b.count) <= 120 && dx * dx + dy * dy < (1.2 * (b.R + o.R) + 8) ** 2) continue;
+      const k = pull(dx, dy, o.m, (o.hole ? -1.5 * HOLE_SOFT : 0.375) * o2, Math.max(R2, o2));
+      parts.push({ body: o, fx: dx * k, fy: dy * k }); fx += dx * k; fy += dy * k;
+    }
+    for (let i = 0; i < n; i++) if (body[i] < 0) {
+      const dx = x[i] - b.x, dy = y[i] - b.y;
+      if (dx * dx + dy * dy < skin * skin) continue;
+      const k = pull(dx, dy, m[i], 0, R2);
+      lx += dx * k; ly += dy * k;
+    }
+    if (lx || ly) parts.push({ body: null, fx: lx, fy: ly });
+    return { parts, fx: fx + lx, fy: fy + ly };
   }
 
   circular(x, y, except, m = 0, dir = 1) {

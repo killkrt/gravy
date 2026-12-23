@@ -29,25 +29,25 @@ CASES.albero = () => {
   }
   ok(e / c < 0.01, `errore Barnes-Hut contro somma diretta ${(100 * e / c).toFixed(3)}%`);
 };
-CASES.campo = () => {
-  const s = mk(); loadScene(s, 'orizzonte'); for (let i = 0; i < 30; i++) s.step();
-  const N = 400, pts = new Float64Array(N * 2), g = new Float64Array(N * 2);
-  for (let i = 0; i < N * 2; i++) pts[i] = (s.random() - .5) * 2600;
-  s.field(pts, g, N);
-  let e = 0, c = 0;
-  for (let p = 0; p < N; p++) {
-    let gx = 0, gy = 0;
-    const add = (x, y, m, s2) => { const dx = x - pts[p * 2], dy = y - pts[p * 2 + 1], k = m / (dx * dx + dy * dy + s2) ** 1.5; gx += dx * k; gy += dy * k; };
-    for (let j = 0; j < s.n; j++) add(s.x[j], s.y[j], s.m[j], 6);
-    for (const h of s.holes) add(h.x, h.y, h.m, h.R * h.R * .3);
-    e += Math.hypot(gx - g[p * 2], gy - g[p * 2 + 1]); c += Math.hypot(gx, gy);
+CASES.forze = () => {
+  for (const key of ['sistema', 'roche', 'orizzonte']) {
+    const s = mk(); loadScene(s, key);
+    let worst = 0, anti = 0, sum = 0;
+    const big = [...s.all()].filter(b => b.hole || b.count > 40), G = b => b.hole ? [[b.x, b.y, b.m, b.R * b.R * .3]] : Array.from({ length: s.n }, (_, i) => i).filter(i => s.bodies[s.body[i]] === b).map(i => [s.x[i], s.y[i], s.m[i], 6]);
+    for (const b of big) {
+      const F = s.forces(b), mine = G(b);
+      sum = Math.max(sum, Math.hypot(F.parts.reduce((a, p) => a + p.fx, 0) - F.fx, F.parts.reduce((a, p) => a + p.fy, 0) - F.fy) / Math.hypot(F.fx, F.fy));
+      for (const p of F.parts) {
+        if (!p.body) continue;
+        let fx = 0, fy = 0;
+        for (const [X, Y, M, a] of G(p.body)) for (const [x, y, m, c] of mine) { const dx = X - x, dy = Y - y, k = M * m / (dx * dx + dy * dy + Math.max(a, c)) ** 1.5; fx += dx * k; fy += dy * k; }
+        worst = Math.max(worst, Math.hypot(fx - p.fx, fy - p.fy) / Math.hypot(fx, fy));
+        const back = s.forces(p.body).parts.find(q => q.body === b);
+        anti = Math.max(anti, Math.hypot(back.fx + p.fx, back.fy + p.fy) / Math.hypot(p.fx, p.fy));
+      }
+    }
+    ok(worst < .02 && anti < 1e-9 && sum < 1e-9, `forze ${key}: errore massimo contro somma diretta ${(100 * worst).toFixed(2)}%, azione = reazione, risultante = somma`);
   }
-  ok(e / c < 0.01, `campo: errore contro somma diretta ${(100 * e / c).toFixed(3)}%`);
-  // guardare il campo non deve cambiare la simulazione
-  const run = look => { const q = mk(); loadScene(q, 'orizzonte'); for (let i = 0; i < 60; i++) { if (look) q.field(pts, g, N, -.01); q.step(); } return q; };
-  const A = run(false), B = run(true);
-  let same = A.n === B.n; for (let i = 0; i < A.n; i++) if (A.x[i] !== B.x[i] || A.y[i] !== B.y[i]) same = false;
-  ok(same, 'campo: la lettura non altera la simulazione');
 };
 CASES.rotazione = () => {
   const s = mk(), b = spawn(s, 'roccioso', { x: 0, y: 0, spin: 0.5 }), l0 = L(s);

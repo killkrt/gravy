@@ -16,7 +16,7 @@ try { R = new Renderer($('gl'), sim.max); } catch (e) { console.error(e); $('fai
 const cam = { x: 0, y: 0, zoom: 1, tz: 1, w: 1, h: 1, follow: null };
 const st = {
   scene: 'sistema', tool: 'select', type: 'roccioso', size: {}, orbit: true, power: 1, force: 1,
-  playing: true, speed: 1, slow: 1, grid: true, trails: true, field: false, sel: null, hover: null, mouse: null, drag: null, shake: 0,
+  playing: true, speed: 1, slow: 1, grid: true, trails: true, forces: false, sel: null, hover: null, mouse: null, drag: null, shake: 0,
 };
 for (const k in TYPES) st.size[k] = TYPES[k].def;
 const history = [];
@@ -43,7 +43,7 @@ const TOOLS = [['select', 'Seleziona', '1'], ['create', 'Crea', '2'], ['slice', 
 $('tools').innerHTML = TOOLS.map(([k, l, n]) => `<button data-tool="${k}" title="${l} (${n})">${svg(k)}${l}</button>`).join('');
 $('scenes').innerHTML = Object.entries(SCENES).map(([k, s]) => `<button data-scene="${k}">${s.label}<small>${s.hint}</small></button>`).join('');
 $('keys').innerHTML = [['Trascina il vuoto', 'sposta la vista'], ['Rotella o pizzico', 'zoom'], ['Tasto destro', 'sposta la vista con ogni strumento'], ['Trascina un corpo', 'lo riposiziona'],
-  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, campo delle forze'], ['C', 'nasconde i pannelli']]
+  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, forze sui corpi'], ['C', 'nasconde i pannelli']]
   .map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
 
 const fill = el => el.style.setProperty('--p', (100 * (el.value - el.min) / (el.max - el.min)) + '%');
@@ -90,7 +90,7 @@ $('scenes').onclick = e => { const b = e.target.closest('button'); if (b) { load
 const toggle = (id, k) => { st[k] = !st[k]; $(id).setAttribute('aria-pressed', st[k]); };
 $('gridBtn').onclick = () => toggle('gridBtn', 'grid');
 $('trailBtn').onclick = () => toggle('trailBtn', 'trails');
-$('fieldBtn').onclick = () => { toggle('fieldBtn', 'field'); if (st.field) hint('Le frecce indicano dove tira la gravità: più sono lunghe e calde, più è intensa (scala logaritmica).'); };
+$('forceBtn').onclick = () => { toggle('forceBtn', 'forces'); if (st.forces) hint('Frecce azzurre: l’attrazione di ogni altro corpo. Freccia arancione: la risultante.'); };
 $('restart').onclick = () => load(st.scene);
 $('undo').onclick = undo;
 
@@ -247,7 +247,7 @@ addEventListener('keydown', e => {
   if (t) setTool(t[0]);
   else if (k === ' ') { e.preventDefault(); if (!e.repeat) setPlaying(!st.playing); }
   else if (k === ',') setSpeed(Math.log2(st.speed) - .5); else if (k === '.') setSpeed(Math.log2(st.speed) + .5);
-  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'v') $('fieldBtn').click(); else if (k === 'h') $('helpBtn').click();
+  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'v') $('forceBtn').click(); else if (k === 'h') $('helpBtn').click();
   else if (k === 'f') act('follow'); else if (k === 'delete' || k === 'backspace') act('delete');
   else if (k === 'c') for (const q of document.querySelectorAll('header,#view,footer')) q.hidden = !q.hidden;
   else if (k === 'escape') { select(null); menu($('sceneBtn'), $('scenes'), false); menu($('helpBtn'), $('help'), false); setTool('select'); }
@@ -275,50 +275,32 @@ function arrow(x0, y0, x1, y1, handle) {
 }
 function label(t, x, y) { ctx.font = '500 15px Jost,Futura,sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(3,6,6,.7)'; ctx.strokeText(t, x, y); ctx.fillStyle = `rgb(${INK})`; ctx.fillText(t, x, y); }
 
-// Campo delle forze: accelerazione di gravità su un reticolo a passo fisso in pixel, ancorato al mondo.
-// L'intensità copre vari ordini di grandezza, quindi lunghezza e colore seguono il logaritmo.
-const FIELD = { gap: 44, min: .2, max: 800, soft2: 36, bins: 10, pts: new Float64Array(0), g: null };
-const FIELD_INK = Array.from({ length: FIELD.bins }, (_, i) => {
-  const t = i / (FIELD.bins - 1), [a, b, u] = t < .5 ? [[126, 178, 196], [243, 236, 225], t * 2] : [[243, 236, 225], [255, 138, 102], t * 2 - 1];
-  return `rgba(${a.map((v, k) => Math.round(v + (b[k] - v) * u))},${(.4 + .55 * t).toFixed(2)})`;
-});
-function drawField() {
-  const { gap, min, max, bins } = FIELD, step = gap / cam.zoom, lead = (alpha - 1) * DT;
-  const a = toWorld(0, cam.h), b = toWorld(cam.w, 0);
-  const i0 = Math.floor(a.x / step), i1 = Math.ceil(b.x / step), j0 = Math.floor(a.y / step), j1 = Math.ceil(b.y / step);
-  const cap = (i1 - i0 + 1) * (j1 - j0 + 1) * 2;
-  if (FIELD.pts.length < cap) { FIELD.pts = new Float64Array(cap); FIELD.g = new Float64Array(cap); }
-  const { pts, g } = FIELD;
-  // le scritte senza sfondo restano leggibili: niente frecce lì sotto
-  const text = [document.querySelector('header'), $('view'), $('hint')].filter(e => !e.hidden && !e.classList.contains('off')).map(e => e.getBoundingClientRect());
-  let n = 0;
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const x = i * step, y = j * step, [sx, sy] = toScreen(x, y);
-    if (text.some(r => sx > r.left - 14 && sx < r.right + 14 && sy > r.top - 14 && sy < r.bottom + 14)) continue;
-    if (sim.holes.some(h => Math.hypot(h.x - x, h.y - y) < h.R)) continue;   // oltre l'orizzonte non c'è nulla da mostrare
-    pts[n * 2] = x; pts[n * 2 + 1] = y; n++;
+// Forze sui corpi: una freccia sottile per ogni corpo che attira (e una per la polvere sciolta), una spessa per la risultante.
+// Le frecce di uno stesso corpo hanno la stessa scala, quindi la risultante è la loro somma geometrica;
+// da un corpo all'altro la lunghezza segue il logaritmo, perché le forze coprono vari ordini di grandezza.
+const FORCE = { min: 1e5, max: 1e9, short: 36, long: 150, bodies: 24, part: '#9fd3e6', sum: '#ff8a66' };
+function vector(x, y, dx, dy, color, w) {
+  const l = Math.hypot(dx, dy), c = dx / l, s = dy / l, h = Math.min(l, 5 + w * 2.2), hw = h * .5, X = x + dx, Y = y + dy, bx = X - c * h, by = Y - s * h;
+  const shape = () => { ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(bx, by); ctx.stroke(); ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(bx - s * hw, by + c * hw); ctx.lineTo(bx + s * hw, by - c * hw); ctx.closePath(); };
+  ctx.strokeStyle = 'rgba(3,6,6,.7)'; ctx.lineWidth = w + 1.6; shape(); ctx.lineWidth = 1.6; ctx.stroke();   // bordo scuro, per leggerle sopra le stelle
+  ctx.strokeStyle = ctx.fillStyle = color; ctx.lineWidth = w; shape(); ctx.fill();
+}
+function drawForces() {
+  const list = [...sim.all()].filter(b => b.hole || b.count > 14 || b === st.sel).sort((a, b) => (b === st.sel) - (a === st.sel) || b.m - a.m).slice(0, FORCE.bodies);
+  for (const b of list) {
+    const [x, y] = toScreen(...lerpPos(b));
+    if (x < -FORCE.long || y < -FORCE.long || x > cam.w + FORCE.long || y > cam.h + FORCE.long) continue;
+    const F = sim.forces(b), top = Math.max(Math.hypot(F.fx, F.fy), ...F.parts.map(p => Math.hypot(p.fx, p.fy)));
+    if (top < 1) continue;                    // corpo solo: nessuna forza
+    const t = clamp(Math.log(top / FORCE.min) / Math.log(FORCE.max / FORCE.min), 0, 1), k = (FORCE.short + (FORCE.long - FORCE.short) * t) / top;
+    if (Math.hypot(F.fx, F.fy) * k > 4) vector(x, y, F.fx * k, -F.fy * k, FORCE.sum, 7);
+    for (const p of F.parts) if (Math.hypot(p.fx, p.fy) * k > 6) vector(x, y, p.fx * k, -p.fy * k, FORCE.part, 1.8);
   }
-  sim.field(pts, g, n, lead, FIELD.soft2);
-  const paths = Array.from({ length: bins }, () => new Path2D());
-  for (let k = 0; k < n; k++) {
-    const gx = g[k * 2], gy = g[k * 2 + 1], m = Math.hypot(gx, gy);
-    if (m < min) continue;
-    const t = Math.min(1, Math.log(m / min) / Math.log(max / min)), l = 3 + 14 * t, c = gx / m, s = -gy / m, q = 2.5 + 3 * t;
-    const [x, y] = toScreen(pts[k * 2], pts[k * 2 + 1]), hx = x + c * l, hy = y + s * l, p = paths[Math.min(bins - 1, (t * bins) | 0)];
-    p.moveTo(x - c * l, y - s * l); p.lineTo(hx, hy);
-    p.moveTo(hx - (c - s * .7) * q, hy - (s + c * .7) * q); p.lineTo(hx, hy); p.lineTo(hx - (c + s * .7) * q, hy - (s - c * .7) * q);
-  }
-  ctx.lineJoin = 'round';
-  // bordo scuro sotto ogni freccia, per leggerle anche sopra le stelle
-  ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(3,6,6,.45)'; for (const p of paths) ctx.stroke(p);
-  ctx.lineWidth = 1.4; paths.forEach((p, i) => { ctx.strokeStyle = FIELD_INK[i]; ctx.stroke(p); });
-  ctx.lineJoin = 'miter';
 }
 
 function overlay(frame) {
   const d = Math.min(devicePixelRatio || 1, 2);
   ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, cam.w, cam.h); ctx.lineCap = 'round';
-  if (st.field) drawField();
   if (st.trails) for (const b of sim.bodies) {
     if (b !== st.sel && (b.count < 55 || sim.time - b.born < 1.5 && sim.time > 2 || sim.holes.some(h => Math.hypot(h.x - b.x, h.y - b.y) < h.R * 6))) continue;
     const t = b.trail, n = t.length / 2; if (n < 4) continue;
@@ -330,6 +312,7 @@ function overlay(frame) {
       ctx.stroke();
     }
   }
+  if (st.forces) drawForces();
   const D = st.drag;
   if (st.tool === 'select' && !D && st.mouse && frame % 4 === 0) { const w = toWorld(...st.mouse); st.hover = sim.pick(w.x, w.y, 6 / cam.zoom); }
   if (st.tool !== 'select' || !st.mouse) st.hover = null;
