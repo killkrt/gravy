@@ -7,8 +7,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=e5410f78b5">
-<script type="importmap">{"imports":{"./src/physics.js":"./src/physics.js?v=e5410f78b5","./src/scenes.js":"./src/scenes.js?v=e5410f78b5","./src/shaders.js":"./src/shaders.js?v=e5410f78b5","./src/renderer.js":"./src/renderer.js?v=e5410f78b5","./src/audio.js":"./src/audio.js?v=e5410f78b5"}}</script>
+<link rel="stylesheet" href="style.css?v=52f89c04bc">
+<script type="importmap">{"imports":{"./src/physics.js":"./src/physics.js?v=52f89c04bc","./src/scenes.js":"./src/scenes.js?v=52f89c04bc","./src/shaders.js":"./src/shaders.js?v=52f89c04bc","./src/renderer.js":"./src/renderer.js?v=52f89c04bc","./src/ambience.js":"./src/ambience.js?v=52f89c04bc","./src/audio.js":"./src/audio.js?v=52f89c04bc"}}</script>
 </head>
 <body>
 <canvas id="gl" aria-label="Simulazione gravitazionale"></canvas>
@@ -16,8 +16,7 @@
 
 <header>
   <h1>Gravy</h1>
-  <button id="sceneBtn" aria-haspopup="true" aria-expanded="false" aria-controls="scenes"><span id="sceneName"></span><svg viewBox="0 0 12 12" width="12"><path d="M2 4l4 4 4-4"/></svg></button>
-  <div id="scenes" hidden></div>
+  <button id="sceneBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="scenes" title="Scegli lo scenario (S)"><span id="sceneName"></span><svg viewBox="0 0 12 12" width="12"><path d="M2 4l4 4 4-4"/></svg></button>
 </header>
 
 <nav id="view" aria-label="Vista">
@@ -26,9 +25,15 @@
   <button id="gridBtn" title="Griglia dello spazio-tempo (G)" aria-label="Griglia dello spazio-tempo" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 8q8 5 16 0M4 16q8 5 16 0M8 4q4 8 0 16M16 4q-4 8 0 16"/></svg></button>
   <button id="trailBtn" title="Scie delle orbite (T)" aria-label="Scie delle orbite" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 17C5 8 12 5 18 7"/><circle cx="19" cy="7.5" r="2" fill="currentColor"/></svg></button>
   <button id="forceBtn" title="Forze sui corpi (V)" aria-label="Forze sui corpi" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="6.5" cy="17.5" r="2.5" fill="currentColor"/><path d="M8.5 15.5L18 6M12.5 6H18v5.5M9.5 17.5H19M16.5 15l2.5 2.5-2.5 2.5"/></svg></button>
-  <button id="soundBtn" title="Suoni (M)" aria-label="Suoni" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 10v4h3.5L12 18V6L7.5 10z"/><path d="M15.5 9.5a3.5 3.5 0 010 5M18 7a7 7 0 010 10"/></svg></button>
+  <button id="soundBtn" title="Suoni (M)" aria-label="Suoni"><svg viewBox="0 0 24 24"><path d="M4 10v4h3.5L12 18V6L7.5 10z"/><path class="fx" d="M15.5 9.5a3.5 3.5 0 010 5"/><path class="bg" d="M18 7a7 7 0 010 10"/><path class="no" d="M16 9.5l5 5M21 9.5l-5 5"/></svg></button>
   <button id="helpBtn" title="Comandi (H)" aria-label="Comandi" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M9 9.5a3 3 0 115 2.2c-1.2.9-2 1.4-2 2.8M12 18v.2"/></svg></button>
 </nav>
+
+<section id="scenes" role="dialog" aria-modal="true" aria-labelledby="scenesTitle" hidden>
+  <div class="top"><div><h2 id="scenesTitle">Gravy</h2><p>Mondi di granelli, tenuti insieme solo dalla gravità. Scegli da dove cominciare.</p></div>
+  <button id="closeScenes" aria-label="Chiudi" title="Chiudi (Esc)"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div id="cards"></div>
+</section>
 
 <aside id="help" hidden>
   <h2>Comandi</h2>
@@ -66,6 +71,6 @@
   </div>
 </footer>
 <div id="fail" hidden><h2>Serve WebGL 2</h2><p>Questo browser non offre WebGL 2 con texture in virgola mobile. Prova una versione recente di Chrome, Edge, Firefox o Safari, con l'accelerazione grafica attiva.</p></div>
-<script type="module" src="src/main.js?v=e5410f78b5"></script>
+<script type="module" src="src/main.js?v=52f89c04bc"></script>
 </body>
 </html>

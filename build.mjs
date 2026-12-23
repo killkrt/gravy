@@ -3,7 +3,7 @@
 // 2. Unisce tutto in dist/gravy.html, apribile con un doppio clic. Nessuna dipendenza.
 import { readFileSync as read, writeFileSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-const order = ['physics', 'scenes', 'shaders', 'renderer', 'audio', 'main'];
+const order = ['physics', 'scenes', 'shaders', 'renderer', 'ambience', 'audio', 'main'];
 
 const hash = createHash('sha256');
 for (const f of [...order.map(n => `src/${n}.js`), 'style.css']) hash.update(read(f));

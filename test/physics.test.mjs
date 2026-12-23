@@ -73,6 +73,25 @@ CASES.taglio = () => {
   const c = s.bodies.map(q => q.count).sort((a, b) => b - a);
   ok(c.length >= 2 && c[1] > 200, `taglio: metà ${c.slice(0, 3)}`);
 };
+// gli scenari mantengono ciò che promettono
+const run_ = (s, secs, stop) => { for (let i = 0; i < secs * 60 && !stop?.(); i++) s.step(); return s; };
+CASES.supernova = () => {
+  const s = mk(); loadScene(s, 'supernova'); run_(s, 5.5); const shot = s.save();
+  ok(s.bodies.some(b => b.name === 'Vega') && !s.holes.length, 'supernova: la stella è intatta prima dello scoppio');
+  run_(s, 1); ok(s.holes.length === 1 && s.events.filter(e => e.type === 'explosion').length === 1, 'supernova: esplode e lascia un buco nero');
+  s.restore(shot); ok(!s.holes.length, 'supernova: annullando torna la stella'); run_(s, 1); ok(s.holes.length === 1, 'supernova: dopo averla annullata scoppia di nuovo');
+};
+CASES.abbraccio = () => {
+  const s = mk(); loadScene(s, 'abbraccio'); run_(s, 45, () => s.holes.length < 2);
+  ok(s.holes.length === 1 && s.time > 10, `abbraccio: i buchi neri si fondono dopo ${s.time.toFixed(1)} s`);
+  const w = mk(), v = Math.sqrt(4e7 / 900); w.addHole({ x: -450, y: 0, vy: -v / 2, m: 2e7 }); w.addHole({ x: 450, y: 0, vy: v / 2, m: 2e7 }); run_(w, 120);
+  const [a, b] = w.holes; ok(b && Math.abs(Math.hypot(a.x - b.x, a.y - b.y) / 900 - 1) < .1 && Math.hypot(a.vx + b.vx, a.vy + b.vy) < 1e-6, 'abbraccio: da lontano due buchi neri restano in orbita, quantità di moto conservata');
+};
+for (const [key, secs, want] of [['otto', 90, 3], ['carillon', 75, 6]]) CASES['ordine:' + key] = () => {
+  const s = mk(); loadScene(s, key); run_(s, secs); const n = s.bodies.filter(b => b.count > 40).length;
+  ok(n === want, `${key}: ancora ${n} corpi su ${want} dopo ${secs} s`);
+};
+CASES.genesi = () => { const s = mk(); loadScene(s, 'genesi'); run_(s, 25); const n = s.bodies.filter(b => b.count > 100 && !b.star).length; ok(n >= 4, `genesi: ${n} pianeti nati in 25 s`); };
 for (const key of Object.keys(SCENES)) CASES['scena:' + key] = () => {
   const s = mk(); loadScene(s, key); const n0 = s.n;
   for (let i = 0; i < 900; i++) s.step();
@@ -80,7 +99,7 @@ for (const key of Object.keys(SCENES)) CASES['scena:' + key] = () => {
   ok(nan === 0, `${key}: ${n0}->${s.n} granelli | ${s.bodies.filter(b => b.count > 40).map(b => `${b.name}:${b.count}`).join(' ')} | persi ${s.lost}`);
 };
 const TIMING = () => {
-  for (const key of ['sistema', 'orizzonte']) {
+  for (const key of ['sistema', 'orizzonte', 'anelli', 'galassie']) {
     const s = mk(); loadScene(s, key); for (let i = 0; i < 60; i++) s.step();
     const t0 = performance.now(); for (let i = 0; i < 200; i++) s.step();
     const ms = (performance.now() - t0) / 200;

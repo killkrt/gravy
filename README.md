@@ -14,7 +14,8 @@ Sandbox gravitazionale 2D per browser: ogni corpo è fatto di granelli tenuti in
 | `src/scenes.js` | tipi di massa e scenari |
 | `src/shaders.js` | radiance cascades, onde gravitazionali, granelli, lente dei buchi neri, bloom, tono |
 | `src/renderer.js` | catena di rendering WebGL 2 |
+| `src/ambience.js` | sottofondo generativo: bordone, vento e una voce per ciascun corpo grande, modulata dalla sua orbita |
 | `src/audio.js` | effetti sonori sintetizzati con Web Audio |
-| `src/main.js` | ciclo, strumenti, interfaccia |
+| `src/main.js` | ciclo, strumenti, interfaccia, scelta iniziale dello scenario |
 
 Unità: G = 1; una "Terra" vale 1e6 di massa e 10 unità al secondo valgono 1 km/s.

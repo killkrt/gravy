@@ -5,6 +5,7 @@
 // Niente sotto i 30-40 Hz e poco sopra i 2000: si sente anche dalle casse piccole, senza schiocchi acuti.
 // I browser permettono l'audio solo dopo un gesto: il contesto nasce alla prima chiamata di unlock().
 import { clamp } from './physics.js';
+import { Ambience } from './ambience.js';
 
 const VOICES = 22;                      // oltre questo numero i suoni minori si saltano
 const SCALE = [0, 3, 5, 7, 10];         // pentatonica minore: le voci da synth restano intonate fra loro
@@ -15,7 +16,7 @@ const note = f => {                     // grado della scala di La più vicino a
 
 export class Sound {
   constructor(make = () => new AudioContext()) {
-    this.make = make; this.ctx = null; this.on = true; this.failed = false;
+    this.make = make; this.ctx = null; this.on = true; this.music = true; this.failed = false;
     this.voices = 0; this.energy = 0; this.next = { spark: 0, accrete: 0, impact: 0, pebble: 0 }; this.eaten = 0;
     this.view = { x: 0, y: 0, zoom: 1, w: 1, h: 1 };
   }
@@ -30,6 +31,7 @@ export class Sound {
     if (this.ctx) this.out.gain.setTargetAtTime(on ? 1 : 0, this.ctx.currentTime, .02);
     if (on) this.unlock();
   }
+  setMusic(on) { this.music = on; this.amb?.set(on ? 1 : 0, on ? 1.2 : .3); }
   setVisible(v) { if (this.ctx) v ? this.unlock() : this.ctx.suspend(); }
   get ready() { return this.on && !!this.ctx && this.ctx.state === 'running'; }
 
@@ -63,6 +65,7 @@ export class Sound {
     // rotolio continuo degli urti
     this.rumble = gain(0); this.cut = filt('lowpass', 300);
     const src = c.createBufferSource(); src.buffer = this.gravel; src.loop = true; src.connect(this.cut).connect(this.rumble).connect(this.bus); src.start();
+    this.amb = new Ambience(c, this.out); this.setMusic(this.music);
   }
 
   // un colpo di pietra: contatto brevissimo, risonanze non armoniche che si spengono in centesimi di secondo, uno o due rimbalzi
@@ -219,10 +222,11 @@ export class Sound {
     this._synth(this._voice(x, y), this.ctx.currentTime, { f: [f, f * .9, Math.max(42, f * .5)], dur: .45, vol: .34, atk: .015, ratio: 1.5, index: .5, fold: .4, cut: [800, 100], q: 5 });
   }
 
-  // una volta per fotogramma: aggiorna il punto d'ascolto e il rotolio degli urti
-  frame(view, dt) {
+  // una volta per fotogramma: aggiorna il punto d'ascolto, il sottofondo e il rotolio degli urti
+  frame(view, dt, world) {
     this.view = view;
     if (!this.ready) return;
+    if (this.music && world) this.amb.frame(view, world, dt);
     this.energy *= Math.exp(-dt * 6);
     const a = this._activity() * (1 - Math.exp(-this.energy * .03)), t = this.ctx.currentTime;
     this.rumble.gain.setTargetAtTime(.1 * a, t, .09); this.cut.frequency.setTargetAtTime(260 + 500 * a, t, .15);

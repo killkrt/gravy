@@ -1,5 +1,5 @@
 import * as S from './shaders.js';
-import { WORLD, STAR, DT } from './physics.js';
+import { WORLD, STAR, DUST, DT } from './physics.js';
 
 const WAVE_DX = 10, WAVE_N = Math.round(2 * WORLD / WAVE_DX), WAVE_C = 270, RC_LEVELS = 5, RC_PX = 3, SPARKS = 8192, BLOOM = 7;
 
@@ -151,7 +151,7 @@ export class Renderer {
     for (let i = 0; i < n; i++) {
       d[o++] = sim.px[i] + (sim.x[i] - sim.px[i]) * alpha; d[o++] = sim.py[i] + (sim.y[i] - sim.py[i]) * alpha;
       d[o++] = sim.r[i]; d[o++] = sim.heat[i];
-      d[o++] = sim.cr[i]; d[o++] = sim.cg[i]; d[o++] = sim.cb[i]; d[o++] = sim.mat[i] === STAR ? sim.m[i] : -sim.m[i];   // segno: materiale, modulo: massa
+      d[o++] = sim.cr[i]; d[o++] = sim.cg[i]; d[o++] = sim.cb[i]; d[o++] = sim.mat[i] === STAR || (sim.mat[i] === DUST && sim.base[i] > 0) ? sim.m[i] : -sim.m[i];   // segno: brilla di luce propria, modulo: massa
     }
     this.upload(this.grains, n);
     if (this.sparkDirty) { this.upload(this.sparks, SPARKS); this.sparkDirty = false; }

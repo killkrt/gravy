@@ -1,4 +1,4 @@
-import { Sim, DT, WORLD, clamp } from './physics.js';
+import { Sim, DT, WORLD, STAR, DUST, clamp, rng } from './physics.js';
 import { TYPES, SCENES, spawn, loadScene, radiusOf, massOf } from './scenes.js';
 import { Renderer } from './renderer.js';
 import { Sound } from './audio.js';
@@ -22,7 +22,8 @@ const st = {
 for (const k in TYPES) st.size[k] = TYPES[k].def;
 const history = [];
 const sound = new Sound(), SOUND_KEY = 'gravy-suoni';
-try { sound.on = localStorage.getItem(SOUND_KEY) !== '0'; } catch { /* memoria del browser non disponibile */ }
+// '1' tutto, '2' solo gli effetti, '0' silenzio
+try { const s = localStorage.getItem(SOUND_KEY); sound.on = s !== '0'; sound.music = s !== '2'; } catch { /* memoria del browser non disponibile */ }
 for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, () => sound.unlock(), true);
 document.addEventListener('visibilitychange', () => sound.setVisible(!document.hidden));
 
@@ -46,9 +47,9 @@ const ICON = {
 const svg = k => `<svg viewBox="0 0 24 24">${ICON[k]}</svg>`;
 const TOOLS = [['select', 'Seleziona', '1'], ['create', 'Crea', '2'], ['slice', 'Taglia', '3'], ['explode', 'Esplodi', '4']];
 $('tools').innerHTML = TOOLS.map(([k, l, n]) => `<button data-tool="${k}" title="${l} (${n})">${svg(k)}${l}</button>`).join('');
-$('scenes').innerHTML = Object.entries(SCENES).map(([k, s]) => `<button data-scene="${k}">${s.label}<small>${s.hint}</small></button>`).join('');
+$('cards').innerHTML = Object.entries(SCENES).map(([k, s]) => `<button data-scene="${k}"><canvas aria-hidden="true"></canvas><b>${s.label}</b><small>${s.hint}</small></button>`).join('');
 $('keys').innerHTML = [['Trascina il vuoto', 'sposta la vista'], ['Rotella o pizzico', 'zoom'], ['Tasto destro', 'sposta la vista con ogni strumento'], ['Trascina un corpo', 'lo riposiziona'],
-  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, forze sui corpi'], ['M', 'suoni'], ['C', 'nasconde i pannelli']]
+  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, forze sui corpi'], ['M', 'suoni: tutti, solo effetti, nessuno'], ['S', 'scenari'], ['C', 'nasconde i pannelli']]
   .map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
 
 const fill = el => el.style.setProperty('--p', (100 * (el.value - el.min) / (el.max - el.min)) + '%');
@@ -89,15 +90,26 @@ function setSpeed(e) { if (Math.abs(e) < 0.13) e = 0; e = clamp(e, -4, 2); st.sp
 $('speed').oninput = e => setSpeed(+e.target.value);
 
 function menu(btn, el, open) { el.hidden = !open; btn.setAttribute('aria-expanded', open); }
-$('sceneBtn').onclick = () => menu($('sceneBtn'), $('scenes'), $('scenes').hidden);
+// scelta dello scenario: copre tutto all'avvio e quando la si riapre, mentre la scena continua sullo sfondo
+function gallery(open) {
+  menu($('sceneBtn'), $('scenes'), open); document.body.classList.toggle('picking', open);
+  if (open) { menu($('helpBtn'), $('help'), false); st.drag = null; $('cards').querySelector('[aria-current=true]')?.focus({ preventScroll: true }); } else document.activeElement?.blur?.();
+}
+$('sceneBtn').onclick = () => gallery(true);
+$('closeScenes').onclick = () => gallery(false);
 $('helpBtn').onclick = () => menu($('helpBtn'), $('help'), $('help').hidden);
-$('scenes').onclick = e => { const b = e.target.closest('button'); if (b) { load(b.dataset.scene); menu($('sceneBtn'), $('scenes'), false); } };
+$('cards').onclick = e => { const b = e.target.closest('button'); if (b) { load(b.dataset.scene); gallery(false); } };
 const toggle = (id, k) => { st[k] = !st[k]; $(id).setAttribute('aria-pressed', st[k]); };
 $('gridBtn').onclick = () => toggle('gridBtn', 'grid');
 $('trailBtn').onclick = () => toggle('trailBtn', 'trails');
 $('forceBtn').onclick = () => { toggle('forceBtn', 'forces'); if (st.forces) hint('Frecce azzurre: l’attrazione di ogni altro corpo. Freccia arancione: la risultante.'); };
-const syncSound = () => $('soundBtn').setAttribute('aria-pressed', sound.on);
-$('soundBtn').onclick = () => { sound.setOn(!sound.on); syncSound(); try { localStorage.setItem(SOUND_KEY, sound.on ? '1' : '0'); } catch { /* come sopra */ } };
+const SOUNDS = { 1: 'Suoni: sottofondo ed effetti', 2: 'Suoni: solo effetti', 0: 'Suoni: spenti' };
+const soundMode = () => !sound.on ? 0 : sound.music ? 1 : 2;
+const syncSound = () => { const b = $('soundBtn'), m = soundMode(); b.dataset.mode = m; b.title = SOUNDS[m] + ' (M)'; b.setAttribute('aria-label', SOUNDS[m]); };
+$('soundBtn').onclick = () => {
+  const m = [1, 2, 0][soundMode()]; sound.setMusic(m === 1); sound.setOn(m > 0);
+  syncSound(); hint(SOUNDS[m] + '.', 2000); try { localStorage.setItem(SOUND_KEY, m); } catch { /* come sopra */ }
+};
 syncSound();
 $('restart').onclick = () => load(st.scene);
 $('undo').onclick = undo;
@@ -107,7 +119,7 @@ function load(key) {
   R.reset(1 + Object.keys(SCENES).indexOf(key) * 2.37); acc = 0; alpha = 1;
   const v = SCENES[key].view; cam.x = 0; cam.y = 0; cam.zoom = cam.tz = Math.min(cam.h / v, cam.w / (v * 1.05));
   $('sceneName').textContent = SCENES[key].label;
-  for (const b of $('scenes').children) b.setAttribute('aria-current', b.dataset.scene === key);
+  for (const b of $('cards').children) b.setAttribute('aria-current', b.dataset.scene === key);
   hint(SCENES[key].hint); setPlaying(true);
 }
 function remember() { history.push(sim.save()); if (history.length > 14) history.shift(); $('undo').disabled = false; }
@@ -182,7 +194,7 @@ const arrowTip = b => { const [x, y] = lerpPos(b), v = Math.hypot(b.vx, b.vy) + 
 gl.addEventListener('contextmenu', e => e.preventDefault());
 gl.addEventListener('pointerdown', e => {
   gl.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]);
-  menu($('sceneBtn'), $('scenes'), false); menu($('helpBtn'), $('help'), false); document.activeElement?.blur?.();
+  menu($('helpBtn'), $('help'), false); document.activeElement?.blur?.();
   if (ptr.size === 2) { st.drag = null; const [a, b] = [...ptr.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), z: cam.zoom, m: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2] }; return; }
   const w = toWorld(e.clientX, e.clientY), base = { sx: e.clientX, sy: e.clientY, x: w.x, y: w.y, cx: w.x, cy: w.y, moved: false };
   st.mouse = [e.clientX, e.clientY];
@@ -251,15 +263,16 @@ gl.addEventListener('wheel', e => { e.preventDefault(); const k = e.deltaMode ==
 
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey) { if (e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); } return; }
+  if (!$('scenes').hidden) { if (e.key === 'Escape') gallery(false); return; }
   const k = e.key.toLowerCase(), t = TOOLS.find(q => q[2] === k);
   if (e.target.type === 'range' && k.startsWith('arrow')) return;
   if (t) setTool(t[0]);
   else if (k === ' ') { e.preventDefault(); if (!e.repeat) setPlaying(!st.playing); }
   else if (k === ',') setSpeed(Math.log2(st.speed) - .5); else if (k === '.') setSpeed(Math.log2(st.speed) + .5);
-  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'v') $('forceBtn').click(); else if (k === 'm') $('soundBtn').click(); else if (k === 'h') $('helpBtn').click();
+  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'v') $('forceBtn').click(); else if (k === 'm') $('soundBtn').click(); else if (k === 'h') $('helpBtn').click(); else if (k === 's') gallery(true);
   else if (k === 'f') act('follow'); else if (k === 'delete' || k === 'backspace') act('delete');
   else if (k === 'c') for (const q of document.querySelectorAll('header,#view,footer')) q.hidden = !q.hidden;
-  else if (k === 'escape') { select(null); menu($('sceneBtn'), $('scenes'), false); menu($('helpBtn'), $('help'), false); setTool('select'); }
+  else if (k === 'escape') { select(null); menu($('helpBtn'), $('help'), false); setTool('select'); }
 });
 
 // ----------------------------------------------------- disegno vettoriale sopra la scena
@@ -361,6 +374,36 @@ function overlay(frame) {
   }
 }
 
+// ------------------------------------------------------------ miniature degli scenari
+// La scena com'è alla partenza, con le orbite previste: una per fotogramma, così l'avvio non si blocca.
+function thumbnails() {
+  const lab = new Sim(sim.max), todo = [...$('cards').children], rgb = (r, g, b, k) => `rgb(${[r, g, b].map(v => Math.round(255 * Math.min(1, v * k) ** (1 / 2.2)))})`;
+  const one = () => {
+    const card = todo.shift(); if (!card) return;
+    const key = card.dataset.scene, S = SCENES[key], cv = card.firstElementChild, g = cv.getContext('2d'), W = cv.width = 480, H = cv.height = 270, z = H / S.view * 1.05;
+    lab.random = rng(7); loadScene(lab, key);
+    const X = x => W / 2 + x * z, Y = y => H / 2 - y * z;
+    g.globalCompositeOperation = 'lighter';
+    const big = [...lab.all()].filter(b => b.hole || b.count > 40).sort((a, b) => b.m - a.m).slice(0, 16);
+    for (const b of big) {
+      const p = lab.predict(b, null, 560).path; g.lineWidth = 1.6;
+      for (let i = 2; i < p.length; i += 8) { g.strokeStyle = `rgba(${INK},${.5 * (1 - i / p.length)})`; g.beginPath(); for (let j = i - 2; j <= Math.min(i + 6, p.length - 2); j += 2) g.lineTo(X(p[j]), Y(p[j + 1])); g.stroke(); }
+    }
+    for (const b of big) if (b.star > b.count / 2) {
+      const i = lab.body.indexOf(lab.bodies.indexOf(b)), r = b.R * z * 4, q = g.createRadialGradient(X(b.x), Y(b.y), 0, X(b.x), Y(b.y), r), c = rgb(lab.cr[i], lab.cg[i], lab.cb[i], .9);
+      q.addColorStop(0, c); q.addColorStop(1, 'transparent'); g.globalAlpha = .55; g.fillStyle = q; g.fillRect(X(b.x) - r, Y(b.y) - r, 2 * r, 2 * r); g.globalAlpha = 1;
+    }
+    g.globalCompositeOperation = 'source-over';
+    for (let i = 0; i < lab.n; i++) {
+      const lit = lab.mat[i] === STAR || lab.mat[i] === DUST ? 1.7 : 1.15, r = Math.max(.75, lab.r[i] * z * 1.25);
+      g.fillStyle = rgb(lab.cr[i], lab.cg[i], lab.cb[i], lit); g.beginPath(); g.arc(X(lab.x[i]), Y(lab.y[i]), r, 0, 7); g.fill();
+    }
+    for (const h of lab.holes) { g.beginPath(); g.arc(X(h.x), Y(h.y), Math.max(4, h.R * z * 1.2), 0, 7); g.fillStyle = '#000'; g.strokeStyle = '#ffd9b8'; g.lineWidth = 2; g.shadowColor = '#ffb070'; g.shadowBlur = 14; g.fill(); g.stroke(); g.shadowBlur = 0; }
+    requestAnimationFrame(one);
+  };
+  requestAnimationFrame(one);
+}
+
 // ---------------------------------------------------------------------- ciclo
 let acc = 0, last = 0, frame = 0, ema = 16, simRate = 1;
 const tune = { slow: 0, from: 0, wait: 0, scale: 1, done: false };
@@ -384,7 +427,7 @@ function tick(now, forced) {
     alpha = clamp(acc / DT, 0, 1);
   }
   const time = sim.time - (1 - alpha) * DT;
-  sound.frame({ x: cam.x, y: cam.y, zoom: cam.zoom, w: cam.w, h: cam.h }, real);
+  sound.frame({ x: cam.x, y: cam.y, zoom: cam.zoom, w: cam.w, h: cam.h }, real, { bodies: sim.bodies, holes: sim.holes, flow: st.playing ? st.speed : 0 });
   // all'avvio i granelli si assestano: le loro scintille non fanno rumore
   for (const e of sim.events) { R.event(e, time); if (e.type !== 'spark' || sim.time > 1.2) sound.event(e); }
   sim.events.length = 0;
@@ -423,6 +466,6 @@ const loop = t => { tick(t); requestAnimationFrame(loop); };
 
 fit(); setTool('select'); setSpeed(0); setPlaying(true);
 for (const el of document.querySelectorAll('input[type=range]')) fill(el);
-load('sistema');
+load('sistema'); gallery(true); thumbnails();
 requestAnimationFrame(loop);
-globalThis.gravy = { sim, st, cam, R, sound, tick, load, setTool };
+globalThis.gravy = { sim, st, cam, R, sound, tick, load, setTool, gallery };

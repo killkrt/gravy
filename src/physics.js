@@ -17,6 +17,7 @@ const HOLE_SOFT = 0.3;                // ammorbidimento dei buchi neri, in unit�
 const SUB = 4;
 const HEAT_PER_V2 = 5.2e-5;
 const V_MAX = 1500;
+const GW = 1e-14;                     // onde gravitazionali: quanta energia perdono due buchi neri in orbita reciproca
 
 const STATE = ['x', 'y', 'px', 'py', 'vx', 'vy', 'w', 'r', 'm', 'heat', 'base', 'cr', 'cg', 'cb', 'mat', 'nc', 'body'];
 
@@ -89,6 +90,7 @@ export class Sim {
     this.n = 0; this.np = 0; this.nn = 0;
     this.holes = []; this.bodies = []; this.shocks = [];
     this.events = [];
+    this.plan = [];                         // colpi di scena degli scenari: { in: secondi mancanti, run(sim) }
     this.time = 0; this.steps = 0; this.lost = 0;
     this.dead.fill(0); this.body.fill(-1);
   }
@@ -358,6 +360,8 @@ export class Sim {
     for (let i = 0; i < n; i++) { px[i] = x[i]; py[i] = y[i]; }
     for (const h of holes) { h.px = h.x; h.py = h.y; }
 
+    for (const p of [...this.plan]) if ((p.in -= dt) <= 0) { this.plan.splice(this.plan.indexOf(p), 1); p.run(this); }
+    n = this.n;
     if (this.shocks.length) this._shocks(dt);
     // valutata a metà dei sottopassi: congelarla a inizio passo darebbe una coppia spuria ai corpi rotanti
     this.gravity(dt * (SUB - 1) / (2 * SUB));
@@ -365,6 +369,7 @@ export class Sim {
     const h = dt / SUB;
     for (let s = 0; s < SUB; s++) this._contacts(h, s);
 
+    if (holes.length > 1) this._radiate(dt);
     for (const o of holes) { o.vx += o.ax * dt; o.vy += o.ay * dt; o.x += o.vx * dt; o.y += o.vy * dt; }
 
     let killed = 0;
@@ -372,6 +377,7 @@ export class Sim {
       const buried = nc[i] >= 5, q = heat[i];
       let target = 0, rate;
       if (mat[i] === STAR) { target = buried ? 1.05 : nc[i] > 1 ? 0.95 : 0.3; rate = nc[i] > 1 ? 0.7 : 0.16; }
+      else if (mat[i] === DUST) { target = base[i]; rate = 0.16 + 0.35 * q; }   // la polvere di stelle resta accesa
       else if (buried) { target = base[i]; rate = q > target ? 0.12 + 0.3 * q * q : 0.25; }
       else rate = 0.16 + 0.35 * q;
       heat[i] = q + (target - q) * rate * dt;
@@ -389,6 +395,16 @@ export class Sim {
       const L = b.trail.length;             // un frammento che eredita il nome ricomincia la scia
       if (L && Math.hypot(b.trail[L - 2] - b.x, b.trail[L - 1] - b.y) > 24 + Math.hypot(b.vx, b.vy) * 0.2) b.trail.length = 0;
       b.trail.push(b.x, b.y); if (b.trail.length > 640) b.trail.splice(0, 2);
+    }
+  }
+
+  // due buchi neri in orbita si avvicinano sempre più in fretta, irradiando onde (da/dt = -K/a³, come nella formula di Peters)
+  _radiate(dt) {
+    const { holes } = this;
+    for (let i = 0; i < holes.length; i++) for (let j = i + 1; j < holes.length; j++) {
+      const A = holes[i], B = holes[j], M = A.m + B.m, d2 = (A.x - B.x) ** 2 + (A.y - B.y) ** 2 + 100;
+      const k = Math.min(.1, GW * A.m * B.m * M / (2 * d2 * d2) * dt), ux = (B.vx - A.vx) * k, uy = (B.vy - A.vy) * k;
+      A.vx += ux * B.m / M; A.vy += uy * B.m / M; B.vx -= ux * A.m / M; B.vy -= uy * A.m / M;
     }
   }
 
@@ -625,13 +641,13 @@ export class Sim {
     const n = this.n, a = {};
     for (const k of STATE) a[k] = this[k].slice(0, n);
     const copy = b => ({ ...b, trail: b.trail.slice() });
-    return { n, a, bodies: this.bodies.map(copy), holes: this.holes.map(copy), shocks: this.shocks.map(q => ({ ...q })), time: this.time };
+    return { n, a, bodies: this.bodies.map(copy), holes: this.holes.map(copy), shocks: this.shocks.map(q => ({ ...q })), plan: this.plan.map(q => ({ ...q })), time: this.time };
   }
   restore(s) {
     for (const b of this.all()) b.alive = false;
     this.n = s.n; this.np = 0; this.dead.fill(0);
     for (const k of STATE) this[k].set(s.a[k]);
-    this.bodies = s.bodies; this.holes = s.holes; this.shocks = s.shocks; this.events.length = 0;
+    this.bodies = s.bodies; this.holes = s.holes; this.shocks = s.shocks; this.plan = s.plan; this.events.length = 0;
   }
 
   // corpo che domina gravitazionalmente un punto
