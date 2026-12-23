@@ -2,12 +2,20 @@ import { Sim, DT, WORLD, STAR, DUST, clamp, rng } from './physics.js';
 import { TYPES, SCENES, spawn, loadScene, radiusOf, massOf } from './scenes.js';
 import { Renderer } from './renderer.js';
 import { Sound } from './audio.js';
+import { tr, lang, locale, localize, setLang } from './i18n.js';
 
 const $ = id => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const VEL = 0.75;                       // lunghezza della freccia: unità di mondo per u/s
-const fmt = (v, d = 1) => v.toLocaleString('it-IT', { maximumFractionDigits: d });
+const fmt = (v, d = 1) => v.toLocaleString(locale(), { maximumFractionDigits: d });
 const nice = v => fmt(v, v < 1 ? 2 : v < 10 ? 1 : 0);
+
+// la lingua scelta l'ultima volta, altrimenti quella del browser: italiano se è italiano, inglese per tutti gli altri
+const LANG_KEY = 'gravy-lingua';
+let first = null;
+try { first = localStorage.getItem(LANG_KEY); } catch { /* memoria del browser non disponibile */ }
+localize(document.documentElement);
+setLang(first === 'it' || first === 'en' ? first : /^it\b/i.test(navigator.language) ? 'it' : 'en');
 
 const sim = new Sim(16000);
 const over = $('over'), ctx = over.getContext('2d');
@@ -49,8 +57,9 @@ const TOOLS = [['select', 'Seleziona', '1'], ['create', 'Crea', '2'], ['slice', 
 $('tools').innerHTML = TOOLS.map(([k, l, n]) => `<button data-tool="${k}" title="${l} (${n})">${svg(k)}${l}</button>`).join('');
 $('cards').innerHTML = Object.entries(SCENES).map(([k, s]) => `<button data-scene="${k}"><canvas aria-hidden="true"></canvas><b>${s.label}</b><small>${s.hint}</small></button>`).join('');
 $('keys').innerHTML = [['Trascina il vuoto', 'sposta la vista'], ['Rotella o pizzico', 'zoom'], ['Tasto destro', 'sposta la vista con ogni strumento'], ['Trascina un corpo', 'lo riposiziona'],
-  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, forze sui corpi'], ['M', 'suoni: tutti, solo effetti, nessuno'], ['S', 'scenari'], ['C', 'nasconde i pannelli']]
+  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, forze sui corpi'], ['M', 'suoni: tutti, solo effetti, nessuno'], ['S', 'scenari'], ['L', 'passa all’inglese'], ['C', 'nasconde i pannelli']]
   .map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
+for (const id of ['tools', 'cards', 'keys']) localize($(id));
 
 const fill = el => el.style.setProperty('--p', (100 * (el.value - el.min) / (el.max - el.min)) + '%');
 const setRange = (el, v) => { el.value = v; fill(el); };
@@ -66,7 +75,7 @@ function setTool(t) {
   const range = (id, label, min, max, step) => `<div class="f"><label for="${id}">${label} <output id="o_${id}"></output></label><input id="${id}" type="range" min="${min}" max="${max}" step="${step}"></div>`;
   const c = $('ctx');
   if (t === 'create') {
-    c.innerHTML = `<div id="types">${Object.entries(TYPES).map(([k, v]) => `<button data-type="${k}" aria-pressed="${k === st.type}"><i style="background:radial-gradient(circle at 32% 30%,${v.sw[0]},${v.sw[1]} 85%)${v.hole ? `;background:#000;box-shadow:0 0 0 2px ${v.sw[1]}` : ''}"></i>${v.label}</button>`).join('')}</div>${range('size', 'Massa', 0, 1, .01)}<button id="orbitBtn" aria-pressed="${st.orbit}" title="Un clic senza trascinare lancia il corpo in orbita circolare">Orbita</button>`;
+    c.innerHTML = `<div id="types">${Object.entries(TYPES).map(([k, v]) => `<button data-type="${k}" aria-pressed="${k === st.type}"><i style="background:radial-gradient(circle at 32% 30%,${v.sw[0]},${v.sw[1]} 85%)${v.hole ? `;background:#000;box-shadow:0 0 0 2px ${v.sw[1]}` : ''}"></i>${tr(v.label)}</button>`).join('')}</div>${range('size', tr('Massa'), 0, 1, .01)}<button id="orbitBtn" aria-pressed="${st.orbit}" title="${tr('Un clic senza trascinare lancia il corpo in orbita circolare')}">${tr('Orbita')}</button>`;
     const el = $('size'), sync = () => {
       const T = TYPES[st.type]; setRange(el, Math.log(st.size[st.type] / T.min) / Math.log(T.max / T.min));
       $('o_size').textContent = nice(massOf(st.type, st.size[st.type]) / 1e6);
@@ -77,14 +86,14 @@ function setTool(t) {
     sync();
   } else if (t === 'explode' || t === 'slice') {
     const boom = t === 'explode', k = boom ? 'power' : 'force';
-    c.innerHTML = `<p>${boom ? 'Tocca un corpo: l’onda d’urto parte da quel punto.' : 'Traccia una linea attraverso uno o più corpi.'}</p>${range(k, boom ? 'Potenza' : 'Spinta', boom ? .15 : 0, boom ? 3 : 2, .05)}`;
+    c.innerHTML = `<p>${boom ? tr('Tocca un corpo: l’onda d’urto parte da quel punto.') : tr('Traccia una linea attraverso uno o più corpi.')}</p>${range(k, boom ? tr('Potenza') : tr('Spinta'), boom ? .15 : 0, boom ? 3 : 2, .05)}`;
     const el = $(k), sync = () => { $('o_' + k).textContent = fmt(st[k], 2) + '×'; };
     setRange(el, st[k]); sync(); el.oninput = () => { st[k] = +el.value; sync(); };
   } else c.innerHTML = '';
 }
 $('tools').onclick = e => { const b = e.target.closest('button'); if (b) setTool(b.dataset.tool); };
 
-function setPlaying(p) { st.playing = p; $('play').innerHTML = svg(p ? 'pause' : 'play'); $('play').setAttribute('aria-label', p ? 'Pausa' : 'Riprendi'); }
+function setPlaying(p) { st.playing = p; $('play').innerHTML = svg(p ? 'pause' : 'play'); $('play').setAttribute('aria-label', p ? tr('Pausa') : tr('Riprendi')); }
 $('play').onclick = () => setPlaying(!st.playing);
 function setSpeed(e) { if (Math.abs(e) < 0.13) e = 0; e = clamp(e, -4, 2); st.speed = 2 ** e; setRange($('speed'), e); $('oTime').textContent = fmt(st.speed, st.speed < 1 ? 2 : 1) + '×'; }
 $('speed').oninput = e => setSpeed(+e.target.value);
@@ -102,15 +111,27 @@ $('cards').onclick = e => { const b = e.target.closest('button'); if (b) { load(
 const toggle = (id, k) => { st[k] = !st[k]; $(id).setAttribute('aria-pressed', st[k]); };
 $('gridBtn').onclick = () => toggle('gridBtn', 'grid');
 $('trailBtn').onclick = () => toggle('trailBtn', 'trails');
-$('forceBtn').onclick = () => { toggle('forceBtn', 'forces'); if (st.forces) hint('Frecce azzurre: l’attrazione di ogni altro corpo. Freccia arancione: la risultante.'); };
+$('forceBtn').onclick = () => { toggle('forceBtn', 'forces'); if (st.forces) hint(tr('Frecce azzurre: l’attrazione di ogni altro corpo. Freccia arancione: la risultante.')); };
 const SOUNDS = { 1: 'Suoni: sottofondo ed effetti', 2: 'Suoni: solo effetti', 0: 'Suoni: spenti' };
 const soundMode = () => !sound.on ? 0 : sound.music ? 1 : 2;
-const syncSound = () => { const b = $('soundBtn'), m = soundMode(); b.dataset.mode = m; b.title = SOUNDS[m] + ' (M)'; b.setAttribute('aria-label', SOUNDS[m]); };
+const syncSound = () => { const b = $('soundBtn'), m = soundMode(); b.dataset.mode = m; b.title = tr(SOUNDS[m]) + ' (M)'; b.setAttribute('aria-label', tr(SOUNDS[m])); };
 $('soundBtn').onclick = () => {
   const m = [1, 2, 0][soundMode()]; sound.setMusic(m === 1); sound.setOn(m > 0);
-  syncSound(); hint(SOUNDS[m] + '.', 2000); try { localStorage.setItem(SOUND_KEY, m); } catch { /* come sopra */ }
+  syncSound(); hint(tr(SOUNDS[m]) + '.', 2000); try { localStorage.setItem(SOUND_KEY, m); } catch { /* come sopra */ }
 };
 syncSound();
+// i testi fissi li riscrive setLang, qui quelli che dipendono dallo stato
+function syncLang() {
+  const b = $('langBtn'), en = lang() === 'en';
+  b.textContent = en ? 'Italiano' : 'English'; b.lang = en ? 'it' : 'en';
+  setTool(st.tool); setPlaying(st.playing); setSpeed(Math.log2(st.speed)); syncSound(); select(st.sel); stat();
+  $('sceneName').textContent = tr(SCENES[st.scene].label);
+}
+function switchLang() {
+  setLang(lang() === 'en' ? 'it' : 'en'); syncLang(); hint(tr('Lingua: italiano.'), 2000);
+  try { localStorage.setItem(LANG_KEY, lang()); } catch { /* come sopra */ }
+}
+$('langBtn').onclick = switchLang;
 $('restart').onclick = () => load(st.scene);
 $('undo').onclick = undo;
 
@@ -118,9 +139,9 @@ function load(key) {
   st.scene = key; loadScene(sim, key); select(null); cam.follow = null; history.length = 0; $('undo').disabled = true;
   R.reset(1 + Object.keys(SCENES).indexOf(key) * 2.37); acc = 0; alpha = 1;
   const v = SCENES[key].view; cam.x = 0; cam.y = 0; cam.zoom = cam.tz = Math.min(cam.h / v, cam.w / (v * 1.05));
-  $('sceneName').textContent = SCENES[key].label;
+  $('sceneName').textContent = tr(SCENES[key].label);
   for (const b of $('cards').children) b.setAttribute('aria-current', b.dataset.scene === key);
-  hint(SCENES[key].hint); setPlaying(true);
+  hint(tr(SCENES[key].hint)); setPlaying(true);
 }
 function remember() { history.push(sim.save()); if (history.length > 14) history.shift(); $('undo').disabled = false; }
 function undo() {
@@ -135,14 +156,14 @@ function kindOf(b) {
   if (b.star > b.count / 2) return b.count > 300 ? 'Stella' : 'Brace stellare';
   return b.count > 900 ? 'Gigante' : b.count > 220 ? 'Pianeta' : b.count > 70 ? 'Luna' : 'Asteroide';
 }
-function select(b) { st.sel = b; if (b) $('hint').classList.add('off'); $('insp').hidden = !b; if (b) { $('iName').textContent = b.name; panel(true); syncFollow(); } }
+function select(b) { st.sel = b; if (b) $('hint').classList.add('off'); $('insp').hidden = !b; if (b) { $('iName').textContent = tr(b.name); panel(true); syncFollow(); } }
 const syncFollow = () => $('insp').querySelector('[data-act=follow]').setAttribute('aria-pressed', !!st.sel && cam.follow === st.sel);
 function panel(force) {
   const b = st.sel; if (!b) return;
   const act = document.activeElement, busy = el => !force && act === el && st.sliding === el;
-  $('iKind').textContent = b.hole ? 'Buco nero' : `${kindOf(b)}, ${fmt(b.count, 0)} granelli`;
+  $('iKind').textContent = b.hole ? tr(kindOf(b)) : tr('{a}, {n} granelli', { a: tr(kindOf(b)), n: fmt(b.count, 0) });
   const v = Math.hypot(b.vx, b.vy), a = (Math.atan2(b.vy, b.vx) * 57.2958 + 360) % 360;
-  if (!busy($('iMass'))) setRange($('iMass'), Math.log10(b.m)); $('oMass').textContent = nice(b.m / 1e6) + ' Terre';
+  if (!busy($('iMass'))) setRange($('iMass'), Math.log10(b.m)); $('oMass').textContent = tr('{n} Terre', { n: nice(b.m / 1e6) });
   if (!busy($('iSpeed'))) setRange($('iSpeed'), v); $('oSpeed').textContent = fmt(v / 10) + ' km/s';
   if (!busy($('iDir'))) setRange($('iDir'), a); $('oDir').textContent = fmt(a, 0) + '°';
 }
@@ -163,16 +184,16 @@ for (const id of ['iMass', 'iSpeed', 'iDir']) {
 function act(k) {
   const b = st.sel; if (!b) return;
   if (k === 'follow') { cam.follow = cam.follow === b ? null : b; syncFollow(); return; }
-  if (k === 'orbit' && !sim.dominant(b.x, b.y, b)) { hint('Qui non c’è nessun corpo attorno a cui orbitare.', 3000); return; }
+  if (k === 'orbit' && !sim.dominant(b.x, b.y, b)) { hint(tr('Qui non c’è nessun corpo attorno a cui orbitare.'), 3000); return; }
   remember();
   if (k === 'stop') sim.setVelocity(b, 0, 0);
   else if (k === 'orbit') {
     const c = sim.dominant(b.x, b.y, b), dir = (b.x - c.x) * (b.vy - c.vy) - (b.y - c.y) * (b.vx - c.vx) < 0 ? -1 : 1, o = sim.circular(b.x, b.y, b, b.m, dir);
-    sim.setVelocity(b, o.vx, o.vy); hint(`${b.name} ora orbita attorno a ${c.name}.`, 3000);
+    sim.setVelocity(b, o.vx, o.vy); hint(tr('{a} ora orbita attorno a {b}.', { a: tr(b.name), b: tr(c.name) }), 3000);
   } else if (k === 'delete') { sound.remove(b.m, b.x, b.y); sim.remove(b); select(null); }
   else if (k === 'explode') boom(b, b.x, b.y);
   else if (k === 'split') {
-    if (b.hole) { history.pop(); hint('Un buco nero non si spezza.', 3000); return; }
+    if (b.hole) { history.pop(); hint(tr('Un buco nero non si spezza.'), 3000); return; }
     const a = Math.random() * 6.283, c = Math.cos(a) * b.R * 1.3, s = Math.sin(a) * b.R * 1.3;
     sim.slice(b.x - c, b.y - s, b.x + c, b.y + s, Math.max(.6, st.force));
   }
@@ -236,7 +257,7 @@ const end = e => {
     boom(b || { R: 70, m: 1.2e6, vx: 0, vy: 0 }, w.x, w.y);
   } else if (D.kind === 'slice' && D.moved) {
     remember();
-    if (!sim.slice(D.x, D.y, w.x, w.y, st.force)) { history.pop(); $('undo').disabled = !history.length; hint('La linea non ha attraversato nessun corpo.', 2500); }
+    if (!sim.slice(D.x, D.y, w.x, w.y, st.force)) { history.pop(); $('undo').disabled = !history.length; hint(tr('La linea non ha attraversato nessun corpo.'), 2500); }
     else if (!calm) st.shake = Math.min(1, st.shake + .12);
   }
 };
@@ -250,8 +271,8 @@ function launchVelocity(D) {
 }
 function launch(D) {
   const T = TYPES[st.type], size = st.size[st.type];
-  if (!T.hole && sim.n + size > sim.max) { hint(`Limite di ${fmt(sim.max, 0)} granelli raggiunto: elimina qualcosa o riduci la massa.`, 4000); return; }
-  if (Math.max(Math.abs(D.x), Math.abs(D.y)) > WORLD - 150) { hint('Troppo vicino al bordo dello spazio simulato.', 3000); return; }
+  if (!T.hole && sim.n + size > sim.max) { hint(tr('Limite di {n} granelli raggiunto: elimina qualcosa o riduci la massa.', { n: fmt(sim.max, 0) }), 4000); return; }
+  if (Math.max(Math.abs(D.x), Math.abs(D.y)) > WORLD - 150) { hint(tr('Troppo vicino al bordo dello spazio simulato.'), 3000); return; }
   remember();
   const v = launchVelocity(D);
   spawn(sim, st.type, { x: D.x, y: D.y, vx: v.vx, vy: v.vy, size, spin: T.hole ? 0 : (Math.random() - .3) * .5 });
@@ -263,6 +284,7 @@ gl.addEventListener('wheel', e => { e.preventDefault(); const k = e.deltaMode ==
 
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey) { if (e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); } return; }
+  if (e.key.toLowerCase() === 'l') { if (!e.repeat) switchLang(); return; }
   if (!$('scenes').hidden) { if (e.key === 'Escape') gallery(false); return; }
   const k = e.key.toLowerCase(), t = TOOLS.find(q => q[2] === k);
   if (e.target.type === 'range' && k.startsWith('arrow')) return;
@@ -338,7 +360,7 @@ function overlay(frame) {
   const D = st.drag;
   if (st.tool === 'select' && !D && st.mouse && frame % 4 === 0) { const w = toWorld(...st.mouse); st.hover = sim.pick(w.x, w.y, 6 / cam.zoom); }
   if (st.tool !== 'select' || !st.mouse) st.hover = null;
-  if (st.hover?.alive && st.hover !== st.sel) { const [x, y] = toScreen(...lerpPos(st.hover)); label(st.hover.name, x, y - st.hover.R * cam.zoom - 12); }
+  if (st.hover?.alive && st.hover !== st.sel) { const [x, y] = toScreen(...lerpPos(st.hover)); label(tr(st.hover.name), x, y - st.hover.R * cam.zoom - 12); }
 
   const b = st.sel;
   if (b) {
@@ -348,7 +370,7 @@ function overlay(frame) {
     ctx.strokeStyle = `rgba(${INK},.85)`; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.stroke();
     const v = Math.hypot(b.vx, b.vy), t = v > .5 ? toScreen(...arrowTip(b)) : [x + r, y], a = v > .5 ? Math.atan2(-b.vy, b.vx) : 0;
     arrow(x + Math.cos(a) * r, y + Math.sin(a) * r, t[0], t[1], true);
-    label(b.name, x, y + (b.vy > 0 ? r + 20 : -r - 10));
+    label(tr(b.name), x, y + (b.vy > 0 ? r + 20 : -r - 10));
   } else pathCache = null;
 
   if (st.tool === 'create' && st.mouse && !pinch) {
@@ -359,7 +381,7 @@ function overlay(frame) {
       ctx.beginPath(); ctx.arc(x, y, rr * cam.zoom, 0, 7); ctx.fill(); ctx.stroke();
       if (v.vx || v.vy) { drawPath(sim.predict(null, { x: w.x, y: w.y, vx: v.vx, vy: v.vy, m: massOf(st.type, st.size[st.type]), R: rr }), w.x, w.y); }
       if (D?.moved) { const [tx, ty] = toScreen(D.cx, D.cy); arrow(x, y, tx, ty, false); label(fmt(Math.hypot(v.vx, v.vy) / 10) + ' km/s', tx, ty - 16); }
-      else if (v.center && st.mouse) label('orbita ' + v.center.name, x, y - rr * cam.zoom - 12);
+      else if (v.center && st.mouse) label(tr('orbita {a}', { a: tr(v.center.name) }), x, y - rr * cam.zoom - 12);
     }
   }
   if (D?.kind === 'slice') {
@@ -412,6 +434,10 @@ function fit() {
   const W = Math.round(cam.w * d), H = Math.round(cam.h * d); if (over.width !== W || over.height !== H) { over.width = W; over.height = H; }
   R.resize(cam.w, cam.h, d);
 }
+function stat() {
+  const q = simRate < .9 && st.playing ? tr(', tempo reale {v}×', { v: fmt(st.speed * simRate, 2) }) : '';
+  $('stat').textContent = tr('{n} granelli, {f} fps', { n: fmt(sim.n, 0), f: Math.round(1000 / ema) }) + q;
+}
 function tick(now, forced) {
   const real = Math.min(.05, (now - last) / 1000 || .016); last = now; frame++;
   fit();
@@ -449,10 +475,7 @@ function tick(now, forced) {
 
   if (frame % 8 === 0) panel();
   ema += (real * 1000 - ema) * .05;
-  if (frame % 24 === 0) {
-    const q = simRate < .9 && st.playing ? `, tempo reale ${fmt(st.speed * simRate, 2)}×` : '';
-    $('stat').textContent = `${fmt(sim.n, 0)} granelli, ${Math.round(1000 / ema)} fps${q}`;
-  }
+  if (frame % 24 === 0) stat();
   // Se la GPU non regge, abbassa la risoluzione interna invece dei fotogrammi. Se però non serve
   // (browser limitato a 30 fps, risparmio energetico) la ripristina e smette di provarci.
   if (!forced && document.visibilityState === 'visible' && !tune.done) {
@@ -464,8 +487,8 @@ function tick(now, forced) {
 }
 const loop = t => { tick(t); requestAnimationFrame(loop); };
 
-fit(); setTool('select'); setSpeed(0); setPlaying(true);
+fit(); setSpeed(0);
 for (const el of document.querySelectorAll('input[type=range]')) fill(el);
-load('sistema'); gallery(true); thumbnails();
+load('sistema'); syncLang(); gallery(true); thumbnails();
 requestAnimationFrame(loop);
 globalThis.gravy = { sim, st, cam, R, sound, tick, load, setTool, gallery };
