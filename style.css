@@ -84,7 +84,7 @@ footer>*{pointer-events:auto}
   #hint{top:104px;font-size:16px}
 }
 @media(max-width:500px){   /* il nome dello scenario va a capo: accanto ai pulsanti non ci sta */
-  header{flex-direction:column;align-items:flex-start;gap:0}#sceneBtn{margin-left:-8px}#scenes{top:76px}#insp{top:88px}
+  header{flex-direction:column;align-items:flex-start;gap:0}#sceneBtn{margin-left:-8px}#scenes{top:76px}#insp{top:88px}#view button{width:39px}
 }
 @media(max-width:420px){#tools svg{display:none}#tools button{flex:1;justify-content:center}}
 @media(prefers-reduced-motion:reduce){#hint{transition:none}}

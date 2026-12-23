@@ -1,6 +1,7 @@
 import { Sim, DT, WORLD, clamp } from './physics.js';
 import { TYPES, SCENES, spawn, loadScene, radiusOf, massOf } from './scenes.js';
 import { Renderer } from './renderer.js';
+import { Sound } from './audio.js';
 
 const $ = id => document.getElementById(id);
 const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -20,6 +21,10 @@ const st = {
 };
 for (const k in TYPES) st.size[k] = TYPES[k].def;
 const history = [];
+const sound = new Sound(), SOUND_KEY = 'gravy-suoni';
+try { sound.on = localStorage.getItem(SOUND_KEY) !== '0'; } catch { /* memoria del browser non disponibile */ }
+for (const type of ['pointerdown', 'pointerup', 'keydown']) addEventListener(type, () => sound.unlock(), true);
+document.addEventListener('visibilitychange', () => sound.setVisible(!document.hidden));
 
 // --------------------------------------------------------------- coordinate
 const toWorld = (sx, sy) => ({ x: cam.x + (sx - cam.w / 2) / cam.zoom, y: cam.y - (sy - cam.h / 2) / cam.zoom });
@@ -43,7 +48,7 @@ const TOOLS = [['select', 'Seleziona', '1'], ['create', 'Crea', '2'], ['slice', 
 $('tools').innerHTML = TOOLS.map(([k, l, n]) => `<button data-tool="${k}" title="${l} (${n})">${svg(k)}${l}</button>`).join('');
 $('scenes').innerHTML = Object.entries(SCENES).map(([k, s]) => `<button data-scene="${k}">${s.label}<small>${s.hint}</small></button>`).join('');
 $('keys').innerHTML = [['Trascina il vuoto', 'sposta la vista'], ['Rotella o pizzico', 'zoom'], ['Tasto destro', 'sposta la vista con ogni strumento'], ['Trascina un corpo', 'lo riposiziona'],
-  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, forze sui corpi'], ['C', 'nasconde i pannelli']]
+  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, forze sui corpi'], ['M', 'suoni'], ['C', 'nasconde i pannelli']]
   .map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
 
 const fill = el => el.style.setProperty('--p', (100 * (el.value - el.min) / (el.max - el.min)) + '%');
@@ -91,6 +96,9 @@ const toggle = (id, k) => { st[k] = !st[k]; $(id).setAttribute('aria-pressed', s
 $('gridBtn').onclick = () => toggle('gridBtn', 'grid');
 $('trailBtn').onclick = () => toggle('trailBtn', 'trails');
 $('forceBtn').onclick = () => { toggle('forceBtn', 'forces'); if (st.forces) hint('Frecce azzurre: l’attrazione di ogni altro corpo. Freccia arancione: la risultante.'); };
+const syncSound = () => $('soundBtn').setAttribute('aria-pressed', sound.on);
+$('soundBtn').onclick = () => { sound.setOn(!sound.on); syncSound(); try { localStorage.setItem(SOUND_KEY, sound.on ? '1' : '0'); } catch { /* come sopra */ } };
+syncSound();
 $('restart').onclick = () => load(st.scene);
 $('undo').onclick = undo;
 
@@ -149,7 +157,7 @@ function act(k) {
   else if (k === 'orbit') {
     const c = sim.dominant(b.x, b.y, b), dir = (b.x - c.x) * (b.vy - c.vy) - (b.y - c.y) * (b.vx - c.vx) < 0 ? -1 : 1, o = sim.circular(b.x, b.y, b, b.m, dir);
     sim.setVelocity(b, o.vx, o.vy); hint(`${b.name} ora orbita attorno a ${c.name}.`, 3000);
-  } else if (k === 'delete') { sim.remove(b); select(null); }
+  } else if (k === 'delete') { sound.remove(b.m, b.x, b.y); sim.remove(b); select(null); }
   else if (k === 'explode') boom(b, b.x, b.y);
   else if (k === 'split') {
     if (b.hole) { history.pop(); hint('Un buco nero non si spezza.', 3000); return; }
@@ -235,6 +243,7 @@ function launch(D) {
   remember();
   const v = launchVelocity(D);
   spawn(sim, st.type, { x: D.x, y: D.y, vx: v.vx, vy: v.vy, size, spin: T.hole ? 0 : (Math.random() - .3) * .5 });
+  sound.create(massOf(st.type, size), D.x, D.y);
 }
 const minZoom = () => Math.min(cam.w, cam.h) / (2.2 * WORLD);   // tutto lo spazio in vista, con un margine
 function zoomAt(z, sx, sy) { const a = toWorld(sx, sy); cam.zoom = z; const b = toWorld(sx, sy); cam.x += a.x - b.x; cam.y += a.y - b.y; }
@@ -247,7 +256,7 @@ addEventListener('keydown', e => {
   if (t) setTool(t[0]);
   else if (k === ' ') { e.preventDefault(); if (!e.repeat) setPlaying(!st.playing); }
   else if (k === ',') setSpeed(Math.log2(st.speed) - .5); else if (k === '.') setSpeed(Math.log2(st.speed) + .5);
-  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'v') $('forceBtn').click(); else if (k === 'h') $('helpBtn').click();
+  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'v') $('forceBtn').click(); else if (k === 'm') $('soundBtn').click(); else if (k === 'h') $('helpBtn').click();
   else if (k === 'f') act('follow'); else if (k === 'delete' || k === 'backspace') act('delete');
   else if (k === 'c') for (const q of document.querySelectorAll('header,#view,footer')) q.hidden = !q.hidden;
   else if (k === 'escape') { select(null); menu($('sceneBtn'), $('scenes'), false); menu($('helpBtn'), $('help'), false); setTool('select'); }
@@ -375,7 +384,10 @@ function tick(now, forced) {
     alpha = clamp(acc / DT, 0, 1);
   }
   const time = sim.time - (1 - alpha) * DT;
-  for (const e of sim.events) R.event(e, time); sim.events.length = 0;
+  sound.frame({ x: cam.x, y: cam.y, zoom: cam.zoom, w: cam.w, h: cam.h }, real);
+  // all'avvio i granelli si assestano: le loro scintille non fanno rumore
+  for (const e of sim.events) { R.event(e, time); if (e.type !== 'spark' || sim.time > 1.2) sound.event(e); }
+  sim.events.length = 0;
 
   if (D?.kind === 'vel' && D.b.alive && st.mouse) {
     const w = toWorld(...st.mouse), [x, y] = lerpPos(D.b), dx = w.x - x, dy = w.y - y, l = Math.hypot(dx, dy) + 1e-6, v = Math.max(.6, l - D.b.R - 8 / cam.zoom) / VEL;
@@ -413,4 +425,4 @@ fit(); setTool('select'); setSpeed(0); setPlaying(true);
 for (const el of document.querySelectorAll('input[type=range]')) fill(el);
 load('sistema');
 requestAnimationFrame(loop);
-globalThis.gravy = { sim, st, cam, R, tick, load, setTool };
+globalThis.gravy = { sim, st, cam, R, sound, tick, load, setTool };

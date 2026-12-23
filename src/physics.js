@@ -493,7 +493,14 @@ export class Sim {
       if (out[s] || used.has(o)) continue;
       out[s] = old[o]; used.add(o);
     }
-    for (let o = 0; o < old.length; o++) if (!used.has(o)) old[o].alive = false;
+    for (let o = 0; o < old.length; o++) if (!used.has(o)) {
+      const a = old[o]; a.alive = false;
+      // assorbito da un altro corpo: è uno scontro, v è la velocità con cui si sono incontrati.
+      // I pezzi appena staccati che si riattaccano non contano: dopo un urto succede di continuo
+      if (this.time - a.born < 1 && a.born > 0) continue;
+      const hit = list.find(([key]) => key % OB === o), b = hit && out[(hit[0] / OB) | 0];
+      if (b) this.events.push({ type: 'impact', x: a.x, y: a.y, R: a.R, m: a.m, v: Math.hypot(a.vx - b.vx, a.vy - b.vy) });
+    }
     for (let s = 0; s < out.length; s++) if (!out[s]) out[s] = this.newBody();
     this.bodies = out;
     for (let i = 0; i < n; i++) body[i] = dead[i] ? -1 : slot[find(i)];

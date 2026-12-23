@@ -49,6 +49,13 @@ CASES.forze = () => {
     ok(worst < .02 && anti < 1e-9 && sum < 1e-9, `forze ${key}: errore massimo contro somma diretta ${(100 * worst).toFixed(2)}%, azione = reazione, risultante = somma`);
   }
 };
+CASES.scontro = () => {
+  const watch = (key, n, seed = 42) => { const s = mk(), out = []; s.random = rng(seed); loadScene(s, key); s.events.length = 0; for (let i = 0; i < n; i++) { s.step(); out.push(...s.events.filter(e => e.type === 'impact' && e.v > 12)); s.events.length = 0; } return out; };
+  const a = watch('impatto', 420), b = watch('sistema', 600);
+  ok(a.length && Math.max(...a.map(e => e.v)) > 80 && Math.max(...a.map(e => e.R)) > 60, `scontro: segnalato fra i due mondi (${a.map(e => `R ${e.R.toFixed(0)} a ${e.v.toFixed(0)} u/s`).slice(0, 3)})`);
+  for (const seed of [1, 2, 3]) { const big = watch('impatto', 420, seed).filter(e => e.R > 24).length; ok(big >= 1 && big <= 3, `scontro: un urto non si ripete (seme ${seed}: ${big})`); }
+  ok(b.length < 3, `scontro: nessun falso allarme nel Sistema a riposo (${b.length})`);
+};
 CASES.rotazione = () => {
   const s = mk(), b = spawn(s, 'roccioso', { x: 0, y: 0, spin: 0.5 }), l0 = L(s);
   for (let i = 0; i < 900; i++) s.step();
