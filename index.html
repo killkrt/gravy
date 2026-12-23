@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Gravy, mondi di granelli</title>
+<meta name="claude:search" content="Sandbox gravitazionale 2D in italiano: pianeti, stelle, comete e buchi neri fatti di migliaia di granelli tenuti insieme solo dalla gravità. Si creano masse, se ne cambiano velocità e massa, si tagliano e si fanno esplodere, con tempo regolabile. Grafica WebGL luminosa su fondo scuro, con onde gravitazionali. Simulatore di gravità, gioco dello spazio, n-body.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Jost:wght@400;500;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="gl" aria-label="Simulazione gravitazionale"></canvas>
+<canvas id="over" aria-hidden="true"></canvas>
+
+<header>
+  <h1>Gravy</h1>
+  <button id="sceneBtn" aria-haspopup="true" aria-expanded="false" aria-controls="scenes"><span id="sceneName"></span><svg viewBox="0 0 12 12" width="12"><path d="M2 4l4 4 4-4"/></svg></button>
+  <div id="scenes" hidden></div>
+</header>
+
+<nav id="view" aria-label="Vista">
+  <button id="undo" title="Annulla l'ultima azione (Z)" aria-label="Annulla"><svg viewBox="0 0 24 24"><path d="M8 5L4 9l4 4M4 9h10a5 5 0 010 10H9"/></svg></button>
+  <button id="restart" title="Ricomincia lo scenario (R)" aria-label="Ricomincia"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 11-2.2-5.1M17.5 3v4.3h-4.3"/></svg></button>
+  <button id="gridBtn" title="Griglia dello spazio-tempo (G)" aria-label="Griglia dello spazio-tempo" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 8q8 5 16 0M4 16q8 5 16 0M8 4q4 8 0 16M16 4q-4 8 0 16"/></svg></button>
+  <button id="trailBtn" title="Scie delle orbite (T)" aria-label="Scie delle orbite" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M4 17C5 8 12 5 18 7"/><circle cx="19" cy="7.5" r="2" fill="currentColor"/></svg></button>
+  <button id="helpBtn" title="Comandi (H)" aria-label="Comandi" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M9 9.5a3 3 0 115 2.2c-1.2.9-2 1.4-2 2.8M12 18v.2"/></svg></button>
+</nav>
+
+<aside id="help" hidden>
+  <h2>Comandi</h2>
+  <dl id="keys"></dl>
+</aside>
+
+<p id="hint" role="status"></p>
+
+<aside id="insp" hidden aria-label="Corpo selezionato">
+  <div class="head"><h2 id="iName"></h2><button id="iClose" aria-label="Deseleziona"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <p id="iKind"></p>
+  <label for="iMass">Massa <output id="oMass"></output></label>
+  <input id="iMass" type="range" min="3" max="8.4" step="0.01">
+  <label for="iSpeed">Velocità <output id="oSpeed"></output></label>
+  <input id="iSpeed" type="range" min="0" max="500" step="1">
+  <label for="iDir">Direzione <output id="oDir"></output></label>
+  <input id="iDir" type="range" min="0" max="359" step="1">
+  <div class="acts">
+    <button data-act="orbit">In orbita</button><button data-act="stop">Ferma</button>
+    <button data-act="follow" aria-pressed="false">Segui</button><button data-act="split">Spezza</button>
+    <button data-act="explode" class="hot">Esplodi</button><button data-act="delete">Elimina</button>
+  </div>
+</aside>
+
+<footer>
+  <div id="ctx"></div>
+  <div id="dock">
+    <div id="time">
+      <button id="play" aria-label="Pausa" title="Pausa (spazio)"></button>
+      <input id="speed" type="range" min="-4" max="2" step="0.05" value="0" aria-label="Velocità del tempo">
+      <output id="oTime">1×</output>
+    </div>
+    <div id="tools" role="toolbar" aria-label="Strumenti"></div>
+    <div id="stat"></div>
+  </div>
+</footer>
+<div id="fail" hidden><h2>Serve WebGL 2</h2><p>Questo browser non offre WebGL 2 con texture in virgola mobile. Prova una versione recente di Chrome, Edge, Firefox o Safari, con l'accelerazione grafica attiva.</p></div>
+<script type="module" src="src/main.js"></script>
+</body>
+</html>

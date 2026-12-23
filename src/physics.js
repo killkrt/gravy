@@ -1,0 +1,675 @@
+// Motore fisico: ogni corpo è un mucchio di granelli tenuti insieme solo dalla propria gravità.
+//  - gravità: quadtree Barnes-Hut, valutato una volta per foglia con sviluppo al primo ordine
+//  - contatti: Position Based Dynamics a sottopassi, con attrito e rotazione dei granelli
+//  - corpi: componenti connesse del grafo dei contatti, con identità stabile nel tempo
+
+export const WORLD = 3200;            // semilato del dominio simulato
+export const DT = 1 / 60;
+export const ROCK = 0, STAR = 1, DUST = 2;   // la polvere di anelli e fasce non urta sé stessa, solo i corpi
+
+const CELL = 12;
+const GRID = Math.ceil((2 * WORLD + 200) / CELL);
+const GRID_OFF = WORLD + 100;
+const LEAF = 12;
+const INV_THETA = 1.7;
+const SOFT2 = 6;
+const SUB = 4;
+const HEAT_PER_V2 = 5.2e-5;
+const V_MAX = 1500;
+
+const STATE = ['x', 'y', 'px', 'py', 'vx', 'vy', 'w', 'r', 'm', 'heat', 'base', 'cr', 'cg', 'cb', 'mat', 'nc', 'body'];
+
+const SYL_A = ['Ka', 'Ve', 'Or', 'Ny', 'Tha', 'Li', 'Es', 'Mi', 'Ur', 'Ca', 'Zo', 'Ae', 'Bel', 'Sa', 'Ira', 'Do'];
+const SYL_B = ['ra', 'lo', 'mi', 'the', 'ssa', 'ne', 'ri', 'du', 'va', 'li', 'xo', 'na'];
+const SYL_C = ['s', 'n', 'a', 'r', 'e', 'is', 'on', 'ia', 'us', 'o'];
+
+export function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function makeName(id) {
+  const r = rng(id * 7919 + 13);
+  const pick = a => a[(r() * a.length) | 0];
+  return pick(SYL_A) + pick(SYL_B) + pick(SYL_C);
+}
+
+export class Sim {
+  constructor(max = 16000) {
+    this.max = max;
+    const f64 = () => new Float64Array(max), f32 = () => new Float32Array(max);
+    this.x = f64(); this.y = f64();         // posizione
+    this.px = f64(); this.py = f64();       // posizione a inizio passo (interpolazione)
+    this.ox = f64(); this.oy = f64();       // posizione a inizio sottopasso
+    this.vx = f64(); this.vy = f64();
+    this.ax = f64(); this.ay = f64();
+    this.w = f64();                         // rotazione propria del granello
+    this.r = f64(); this.m = f64();
+    this.heat = f32(); this.base = f32();   // calore, e calore di equilibrio quando è sepolto
+    this.cr = f32(); this.cg = f32(); this.cb = f32();
+    this.mat = new Uint8Array(max);
+    this.nc = new Uint8Array(max);          // contatti nell'ultimo sottopasso
+    this.dead = new Uint8Array(max);
+    this.body = new Int32Array(max).fill(-1);
+
+    this.head = new Int32Array(GRID * GRID);
+    this.next = new Int32Array(max);
+    const mp = max * 9;
+    this.maxPairs = mp;
+    this.pa = new Int32Array(mp); this.pb = new Int32Array(mp);
+    this.lam = new Float64Array(mp);
+
+    const mn = max * 3;
+    this.tx = new Float64Array(mn); this.ty = new Float64Array(mn); this.tm = new Float64Array(mn);
+    this.ts = new Float64Array(mn); this.tl = new Float64Array(mn);
+    this.tskip = new Int32Array(mn); this.t0 = new Int32Array(mn); this.t1 = new Int32Array(mn);
+    this.ord = new Int32Array(max); this.tmp = new Int32Array(max);
+    this.sx = f64(); this.sy = f64(); this.sm = f64();
+    this.gx = f64(); this.gy = f64();       // posizioni previste a metà passo, usate dalla gravità
+    this.tq = new Float64Array(mn);
+    this.near = new Int32Array(mn);
+
+    this.parent = new Int32Array(max);
+    this.cnt = new Int32Array(max);
+    this.slot = new Int32Array(max);
+
+    this.nextId = 1;
+    this.random = Math.random;
+    this.clear();
+  }
+
+  clear() {
+    this.n = 0; this.np = 0; this.nn = 0;
+    this.holes = []; this.bodies = []; this.shocks = [];
+    this.events = [];
+    this.time = 0; this.steps = 0; this.lost = 0;
+    this.dead.fill(0); this.body.fill(-1);
+  }
+
+  // ---------------------------------------------------------------- creazione
+
+  addGrain(x, y, vx, vy, r, m, col, heat, base, mat) {
+    if (this.n >= this.max) return -1;
+    const i = this.n++;
+    this.x[i] = this.px[i] = this.ox[i] = x; this.y[i] = this.py[i] = this.oy[i] = y;
+    this.vx[i] = vx; this.vy[i] = vy; this.ax[i] = this.ay[i] = this.w[i] = 0;
+    this.r[i] = r; this.m[i] = m; this.heat[i] = heat; this.base[i] = base;
+    this.cr[i] = col[0]; this.cg[i] = col[1]; this.cb[i] = col[2];
+    this.mat[i] = mat; this.nc[i] = 6; this.dead[i] = 0; this.body[i] = -1;
+    return i;
+  }
+
+  newBody(name) {
+    const id = this.nextId++;
+    return {
+      id, name: name || makeName(id), alive: true, hole: false, m: 0, x: 0, y: 0, vx: 0, vy: 0,
+      count: 0, R: 0, spin: 0, heat: 0, star: 0, trail: [], born: this.time,
+    };
+  }
+
+  // shade(t, ang, rnd) -> { col, heat, base }   t = distanza dal centro in [0,1]
+  addDisc({ x, y, vx = 0, vy = 0, count, grain = 2.6, density = 185, mat = ROCK, spin = 0, shade, name }) {
+    count = Math.min(count, this.max - this.n);
+    if (count < 1) return null;
+    const rnd = this.random;
+    const s = grain * 2.0, h = s * 0.8660254;
+    const lim = Math.ceil(Math.sqrt(count)) + 3;
+    const pts = [];
+    const jx = (rnd() - .5) * s, jy = (rnd() - .5) * h;
+    for (let j = -lim; j <= lim; j++) for (let i = -lim; i <= lim; i++) {
+      const X = (i + (j & 1) * 0.5) * s + jx, Y = j * h + jy;
+      pts.push([X, Y, X * X + Y * Y]);
+    }
+    pts.sort((a, b) => a[2] - b[2]);
+    const R = Math.sqrt(pts[count - 1][2]) + 1e-6;
+    let mx = 0, my = 0;
+    for (let k = 0; k < count; k++) { mx += pts[k][0] / count; my += pts[k][1] / count; }
+    for (let k = 0; k < count; k++) { pts[k][0] -= mx; pts[k][1] -= my; }
+    const rot = rnd() * 6.283, c = Math.cos(rot), sn = Math.sin(rot);
+    const b = this.newBody(name);
+    const slot = this.bodies.push(b) - 1;
+    for (let k = 0; k < count; k++) {
+      const X = pts[k][0] * c - pts[k][1] * sn, Y = pts[k][0] * sn + pts[k][1] * c;
+      const t = Math.sqrt(pts[k][2]) / R;
+      const g = shade(t, Math.atan2(Y, X), rnd);
+      const r = grain * (0.9 + 0.2 * rnd());
+      const i = this.addGrain(x + X, y + Y, vx - spin * Y, vy + spin * X, r, density * r * r, g.col, g.heat, g.base, mat);
+      this.w[i] = spin; this.body[i] = slot;
+    }
+    this.updateBodies();
+    return b;
+  }
+
+  addHole({ x, y, vx = 0, vy = 0, m, name }) {
+    const h = this.newBody(name);
+    Object.assign(h, { hole: true, x, y, px: x, py: y, vx, vy, ax: 0, ay: 0, m, R: holeRadius(m), count: 0, heat: 0 });
+    this.holes.push(h);
+    return h;
+  }
+
+  // ------------------------------------------------------------------ gravità
+
+  _build(s, e, cx, cy, hs, depth) {
+    const id = this.nn++, { ord, tmp, gx: x, gy: y, m, tx, ty, tm, tq } = this;
+    this.ts[id] = hs * 2;
+    if (e - s <= LEAF || depth > 24) {
+      let M = 0, X = 0, Y = 0;
+      for (let k = s; k < e; k++) { const i = ord[k]; M += m[i]; X += m[i] * x[i]; Y += m[i] * y[i]; }
+      X /= M; Y /= M;
+      let l = 0, q2 = 0;
+      for (let k = s; k < e; k++) { const i = ord[k], dx = x[i] - X, dy = y[i] - Y, d = dx * dx + dy * dy; q2 += m[i] * d; if (d > l) l = d; }
+      tq[id] = 0.75 * q2 / M;
+      tx[id] = X; ty[id] = Y; tm[id] = M; this.tl[id] = Math.sqrt(l);
+      this.t0[id] = s; this.t1[id] = e; this.tskip[id] = this.nn;
+      return id;
+    }
+    this.t0[id] = -1;
+    // partizione stabile nei quattro quadranti
+    let c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+    for (let k = s; k < e; k++) {
+      const i = ord[k];
+      if (y[i] < cy) { if (x[i] < cx) c0++; else c1++; } else if (x[i] < cx) c2++; else c3++;
+    }
+    let o0 = s, o1 = s + c0, o2 = o1 + c1, o3 = o2 + c2;
+    for (let k = s; k < e; k++) tmp[k] = ord[k];
+    for (let k = s; k < e; k++) {
+      const i = tmp[k];
+      if (y[i] < cy) { if (x[i] < cx) ord[o0++] = i; else ord[o1++] = i; } else if (x[i] < cx) ord[o2++] = i; else ord[o3++] = i;
+    }
+    const q = hs / 2;
+    let M = 0, X = 0, Y = 0, a = s;
+    const kids = [-1, -1, -1, -1], cs = [c0, c1, c2, c3];
+    for (let g = 0; g < 4; g++) if (cs[g]) {
+      const ch = kids[g] = this._build(a, a + cs[g], g & 1 ? cx + q : cx - q, g & 2 ? cy + q : cy - q, q, depth + 1);
+      M += tm[ch]; X += tm[ch] * tx[ch]; Y += tm[ch] * ty[ch]; a += cs[g];
+    }
+    X /= M; Y /= M;
+    let q2 = 0;
+    for (const ch of kids) if (ch >= 0) { const dx = tx[ch] - X, dy = ty[ch] - Y; q2 += tm[ch] * (tq[ch] / 0.75 + dx * dx + dy * dy); }
+    tx[id] = X; ty[id] = Y; tm[id] = M; tq[id] = 0.75 * q2 / M; this.tskip[id] = this.nn;
+    return id;
+  }
+
+  gravity(lead = 0) {
+    const { n, gx: x, gy: y, m, tq, ax, ay, ord, sx, sy, sm, tx, ty, tm, ts, tl, tskip, t0, t1, near, holes } = this;
+    for (let i = 0; i < n; i++) { x[i] = this.x[i] + this.vx[i] * lead; y[i] = this.y[i] + this.vy[i] * lead; }
+    for (const h of holes) { h.ax = 0; h.ay = 0; }
+    if (n) {
+      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      for (let i = 0; i < n; i++) {
+        ord[i] = i;
+        if (x[i] < x0) x0 = x[i]; if (x[i] > x1) x1 = x[i];
+        if (y[i] < y0) y0 = y[i]; if (y[i] > y1) y1 = y[i];
+      }
+      this.nn = 0;
+      this._build(0, n, (x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) / 2 + 1, 0);
+      const nn = this.nn;
+      for (let k = 0; k < n; k++) { const i = ord[k]; sx[k] = x[i]; sy[k] = y[i]; sm[k] = m[i]; }
+
+      for (let L = 0; L < nn; L++) {
+        if (t0[L] < 0) continue;
+        const lx = tx[L], ly = ty[L], lr = tl[L];
+        let a0 = 0, b0 = 0, jxx = 0, jxy = 0, jyy = 0, nnear = 0, k = 0;
+        while (k < nn) {
+          const dx = tx[k] - lx, dy = ty[k] - ly, d2 = dx * dx + dy * dy, reach = ts[k] * INV_THETA + lr * 2.2;
+          if (d2 > reach * reach) {
+            const i2 = 1 / (d2 + SOFT2), i3 = tm[k] * i2 * Math.sqrt(i2) * (1 + tq[k] * i2), i5 = 3 * i3 * i2;
+            a0 += dx * i3; b0 += dy * i3;
+            jxx += dx * dx * i5 - i3; jxy += dx * dy * i5; jyy += dy * dy * i5 - i3;
+            k = tskip[k];
+          } else { if (t0[k] >= 0) near[nnear++] = k; k++; }
+        }
+        for (let p = t0[L], pe = t1[L]; p < pe; p++) {
+          const X = sx[p], Y = sy[p], ex = X - lx, ey = Y - ly;
+          let gx = a0 + jxx * ex + jxy * ey, gy = b0 + jxy * ex + jyy * ey;
+          for (let q = 0; q < nnear; q++) {
+            const c = near[q];
+            for (let j = t0[c], je = t1[c]; j < je; j++) {
+              const dx = sx[j] - X, dy = sy[j] - Y, i2 = 1 / (dx * dx + dy * dy + SOFT2), i3 = sm[j] * i2 * Math.sqrt(i2);
+              gx += dx * i3; gy += dy * i3;
+            }
+          }
+          const i = ord[p]; ax[i] = gx; ay[i] = gy;
+        }
+      }
+    }
+    // l'albero non è simmetrico: toglie la forza netta spuria che farebbe derivare il sistema
+    let FX = 0, FY = 0, MM = 0;
+    for (let i = 0; i < n; i++) { FX += m[i] * ax[i]; FY += m[i] * ay[i]; MM += m[i]; }
+    if (MM) { FX /= MM; FY /= MM; for (let i = 0; i < n; i++) { ax[i] -= FX; ay[i] -= FY; } }
+    for (const h of holes) {
+      const s2 = h.R * h.R * 0.3;
+      for (let i = 0; i < n; i++) {
+        const dx = h.x - x[i], dy = h.y - y[i], i2 = 1 / (dx * dx + dy * dy + s2), k = i2 * Math.sqrt(i2);
+        ax[i] += dx * k * h.m; ay[i] += dy * k * h.m;
+        h.ax -= dx * k * m[i]; h.ay -= dy * k * m[i];
+      }
+      for (const o of holes) if (o !== h) {
+        const dx = o.x - h.x, dy = o.y - h.y, i2 = 1 / (dx * dx + dy * dy + 100), k = o.m * i2 * Math.sqrt(i2);
+        h.ax += dx * k; h.ay += dy * k;
+      }
+    }
+  }
+
+  // ----------------------------------------------------------------- contatti
+
+  findPairs(dt) {
+    const { n, x, y, vx, vy, r, mat, head, next, pa, pb, maxPairs } = this;
+    head.fill(-1);
+    let np = 0;
+    for (let i = 0; i < n; i++) {
+      const gx = ((x[i] + GRID_OFF) / CELL) | 0, gy = ((y[i] + GRID_OFF) / CELL) | 0;
+      const X = x[i], Y = y[i], ri = r[i], dust = mat[i] === DUST;
+      for (let cy = gy - 1; cy <= gy + 1; cy++) for (let cx = gx - 1; cx <= gx + 1; cx++) {
+        if (cx < 0 || cy < 0 || cx >= GRID || cy >= GRID) continue;
+        for (let j = head[cy * GRID + cx]; j >= 0; j = next[j]) {
+          if (dust && mat[j] === DUST) continue;
+          const dx = x[j] - X, dy = y[j] - Y, d2 = dx * dx + dy * dy;
+          if (d2 > 200) continue;
+          const reach = ri + r[j] + 0.6 + (Math.abs(vx[j] - vx[i]) + Math.abs(vy[j] - vy[i])) * dt;
+          if (d2 < reach * reach && np < maxPairs) { pa[np] = i; pb[np++] = j; }
+        }
+      }
+      if (gx >= 0 && gy >= 0 && gx < GRID && gy < GRID) { const c = gy * GRID + gx; next[i] = head[c]; head[c] = i; }
+    }
+    this.np = np;
+  }
+
+  _contacts(h, sub) {
+    const { n, np, x, y, ox, oy, vx, vy, ax, ay, w, r, m, pa, pb, lam, nc, heat, mat } = this;
+    const ih = 1 / h;
+    for (let i = 0; i < n; i++) {
+      vx[i] += ax[i] * h; vy[i] += ay[i] * h;
+      ox[i] = x[i]; oy[i] = y[i];
+      x[i] += vx[i] * h; y[i] += vy[i] * h;
+    }
+    nc.fill(0, 0, n);
+    const fwd = sub & 1;
+    for (let q = 0; q < np; q++) {
+      const k = fwd ? q : np - 1 - q;
+      const i = pa[k], j = pb[k], dx = x[j] - x[i], dy = y[j] - y[i], sum = r[i] + r[j], d2 = dx * dx + dy * dy;
+      if (d2 >= sum * sum) { lam[k] = 0; continue; }
+      const d = Math.sqrt(d2);
+      // la correzione agisce lungo la congiungente di INIZIO sottopasso: solo così conserva il momento angolare
+      let ux = ox[j] - ox[i], uy = oy[j] - oy[i];
+      const dl = Math.sqrt(ux * ux + uy * uy) + 1e-9; ux /= dl; uy /= dl;
+      const wi = 1 / m[i], wj = 1 / m[j], W = wi + wj;
+      let c = (sum - d) * 0.92; const cm = sum * 0.16; if (c > cm) c = cm;
+      const l = c / W;
+      x[i] -= ux * l * wi; y[i] -= uy * l * wi; x[j] += ux * l * wj; y[j] += uy * l * wj;
+      lam[k] = l; nc[i]++; nc[j]++;
+      const vn = (vx[j] - vx[i]) * ux + (vy[j] - vy[i]) * uy;
+      if (vn < -22) {                       // urto vero, non assestamento: l'energia persa diventa calore
+        const q2 = (vn + 22) * (vn + 22) * HEAT_PER_V2, fi = wi / W;
+        heat[i] = Math.min(1.9, heat[i] + q2 * fi); heat[j] = Math.min(1.9, heat[j] + q2 * (1 - fi));
+        if (vn < -80 && this.sparks < 40 && this.random() < 0.12) {
+          this.sparks++;
+          this.events.push({ type: 'spark', x: x[i] + ux * r[i], y: y[i] + uy * r[i], vx: (vx[i] + vx[j]) / 2, vy: (vy[i] + vy[j]) / 2, s: -vn });
+        }
+      }
+    }
+    for (let i = 0; i < n; i++) { vx[i] = (x[i] - ox[i]) * ih; vy[i] = (y[i] - oy[i]) * ih; }
+    const cond = 1.6 * h;
+    for (let q = 0; q < np; q++) {
+      const k = fwd ? q : np - 1 - q, l = lam[k];
+      if (l === 0) continue;
+      const i = pa[k], j = pb[k], wi = 1 / m[i], wj = 1 / m[j], W = wi + wj;
+      let ux = x[j] - x[i], uy = y[j] - y[i];
+      const d = Math.sqrt(ux * ux + uy * uy) + 1e-9; ux /= d; uy /= d;
+      const fr = d / (r[i] + r[j]), ri = r[i] * fr, rj = r[j] * fr;   // bracci di leva coerenti con la distanza reale
+      const rx = vx[j] - vx[i], ry = vy[j] - vy[i];
+      const vn = rx * ux + ry * uy, slip = -rx * uy + ry * ux - (w[i] * ri + w[j] * rj);
+      const jn = -vn * 0.22 / W;            // smorzamento normale
+      let jt = -slip / (3 * W); const mx = 0.55 * l * ih; if (jt > mx) jt = mx; else if (jt < -mx) jt = -mx;
+      const ix = ux * jn - uy * jt, iy = uy * jn + ux * jt;
+      vx[i] -= ix * wi; vy[i] -= iy * wi; vx[j] += ix * wj; vy[j] += iy * wj;
+      w[i] -= 2 * jt * wi * ri / (r[i] * r[i]); w[j] -= 2 * jt * wj * rj / (r[j] * r[j]);
+      const dq = (heat[j] - heat[i]) * cond;
+      heat[i] += dq; heat[j] -= dq;
+      if (mat[i] !== mat[j]) {
+        if (mat[i] === DUST) mat[i] = ROCK; else if (mat[j] === DUST) mat[j] = ROCK;
+        if (mat[i] !== STAR && mat[j] !== STAR) continue;
+        // la stella digerisce ciò che ingloba
+        const a = mat[i] === STAR ? i : j, b = a === i ? j : i;
+        if (heat[b] > 0.9 && this.random() < 0.004) { mat[b] = STAR; this.cr[b] = this.cr[a]; this.cg[b] = this.cg[a]; this.cb[b] = this.cb[a]; }
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------- passo
+
+  step(dt = DT) {
+    const { x, y, px, py, vx, vy, heat, base, mat, nc, dead, holes } = this;
+    let n = this.n;
+    this.sparks = 0;
+    for (let i = 0; i < n; i++) { px[i] = x[i]; py[i] = y[i]; }
+    for (const h of holes) { h.px = h.x; h.py = h.y; }
+
+    if (this.shocks.length) this._shocks(dt);
+    // valutata a metà dei sottopassi: congelarla a inizio passo darebbe una coppia spuria ai corpi rotanti
+    this.gravity(dt * (SUB - 1) / (2 * SUB));
+    this.findPairs(dt);
+    const h = dt / SUB;
+    for (let s = 0; s < SUB; s++) this._contacts(h, s);
+
+    for (const o of holes) { o.vx += o.ax * dt; o.vy += o.ay * dt; o.x += o.vx * dt; o.y += o.vy * dt; }
+
+    let killed = 0;
+    for (let i = 0; i < n; i++) {
+      const buried = nc[i] >= 5, q = heat[i];
+      let target = 0, rate;
+      if (mat[i] === STAR) { target = buried ? 1.05 : nc[i] > 1 ? 0.95 : 0.3; rate = nc[i] > 1 ? 0.7 : 0.16; }
+      else if (buried) { target = base[i]; rate = q > target ? 0.12 + 0.3 * q * q : 0.25; }
+      else rate = 0.16 + 0.35 * q;
+      heat[i] = q + (target - q) * rate * dt;
+      const v2 = vx[i] * vx[i] + vy[i] * vy[i];
+      if (v2 > V_MAX * V_MAX) { const k = V_MAX / Math.sqrt(v2); vx[i] *= k; vy[i] *= k; }
+      if (!(Math.abs(x[i]) < WORLD && Math.abs(y[i]) < WORLD)) { dead[i] = 1; killed++; this.lost++; }
+    }
+    if (holes.length) killed += this._accrete(dt);
+
+    if (this.steps % 6 === 0) this.cluster(false);
+    if (killed) this.compact();
+    this.steps++; this.time += dt;
+    this.updateBodies();
+    if (this.steps % 4 === 0) for (const b of this.all()) if (b.hole || b.count > 14) {
+      const L = b.trail.length;             // un frammento che eredita il nome ricomincia la scia
+      if (L && Math.hypot(b.trail[L - 2] - b.x, b.trail[L - 1] - b.y) > 24 + Math.hypot(b.vx, b.vy) * 0.2) b.trail.length = 0;
+      b.trail.push(b.x, b.y); if (b.trail.length > 640) b.trail.splice(0, 2);
+    }
+  }
+
+  _accrete(dt) {
+    const { n, x, y, vx, vy, m, heat, dead, holes } = this;
+    let killed = 0;
+    for (const h of holes) {
+      const R = h.R, far = R * 4.5;
+      let M = h.m, ux = h.vx * M, uy = h.vy * M, cx = h.x * M, cy = h.y * M, eaten = 0;
+      for (let i = 0; i < n; i++) {
+        if (dead[i]) continue;
+        const dx = x[i] - h.x, dy = y[i] - h.y, d2 = dx * dx + dy * dy;
+        if (d2 > far * far) continue;
+        const d = Math.sqrt(d2);
+        if (d < R * 1.02) {
+          M += m[i]; ux += vx[i] * m[i]; uy += vy[i] * m[i]; cx += x[i] * m[i]; cy += y[i] * m[i];
+          dead[i] = 1; killed++; eaten++;
+          continue;
+        }
+        // disco di accrescimento: attrito viscoso e riscaldamento verso l'orizzonte
+        const t = 1 - d / far, k = 0.35 * t * t * dt;
+        vx[i] -= (vx[i] - h.vx) * k; vy[i] -= (vy[i] - h.vy) * k;
+        heat[i] += (1.35 * t - heat[i]) * Math.min(1, 1.4 * t * dt);
+      }
+      if (eaten) {
+        h.x = cx / M; h.y = cy / M; h.vx = ux / M; h.vy = uy / M; h.m = M; h.R = holeRadius(M);
+        this.events.push({ type: 'accrete', x: h.x, y: h.y, R: h.R, n: eaten });
+      }
+    }
+    for (let a = 0; a < holes.length; a++) for (let b = holes.length - 1; b > a; b--) {
+      const A = holes[a], B = holes[b];
+      if (Math.hypot(A.x - B.x, A.y - B.y) > (A.R + B.R) * 0.8) continue;
+      const [K, D] = A.m >= B.m ? [A, B] : [B, A], M = K.m + D.m;
+      for (const f of ['x', 'y', 'vx', 'vy']) K[f] = (K[f] * K.m + D[f] * D.m) / M;
+      const lostMass = 0.05 * D.m;          // irradiata in onde gravitazionali
+      K.m = M - lostMass; K.R = holeRadius(K.m); D.alive = false;
+      holes.splice(holes.indexOf(D), 1);
+      this.events.push({ type: 'merge', x: K.x, y: K.y, R: K.R });
+      a = -1; break;
+    }
+    return killed;
+  }
+
+  _shocks(dt) {
+    const { n, x, y, vx, vy, heat, shocks, random } = this;
+    for (let s = shocks.length - 1; s >= 0; s--) {
+      const k = shocks[s], r0 = k.r, r1 = k.r + k.speed * dt;
+      for (let i = 0; i < n; i++) {
+        const dx = x[i] - k.x, dy = y[i] - k.y, d2 = dx * dx + dy * dy;
+        if (d2 < r0 * r0 || d2 >= r1 * r1) continue;
+        const d = Math.sqrt(d2) + 1e-6, q = d / k.R, f = k.v / (1 + q * q * 0.8) * (0.7 + 0.6 * random());
+        const a = (random() - 0.5) * 0.5, c = Math.cos(a), sn = Math.sin(a), ux = dx / d, uy = dy / d;
+        vx[i] += (ux * c - uy * sn) * f; vy[i] += (ux * sn + uy * c) * f;
+        heat[i] = Math.min(1.9, heat[i] + k.heat * Math.exp(-q * 1.5) * (0.12 + 1.35 * random() ** 2.5));
+      }
+      k.r = r1;
+      if (k.r > k.max) shocks.splice(s, 1);
+    }
+  }
+
+  compact() {
+    const { dead } = this;
+    const arr = [this.x, this.y, this.px, this.py, this.ox, this.oy, this.vx, this.vy, this.ax, this.ay, this.w, this.r, this.m,
+      this.heat, this.base, this.cr, this.cg, this.cb, this.mat, this.nc, this.body];
+    let n = this.n;
+    for (let i = 0; i < n; i++) {
+      if (!dead[i]) continue;
+      while (n > i + 1 && dead[n - 1]) dead[--n] = 0;
+      n--; dead[i] = 0;
+      if (n > i) for (const a of arr) a[i] = a[n];
+    }
+    this.n = n; this.np = 0;
+  }
+
+  // -------------------------------------------------------------------- corpi
+
+  *all() { yield* this.bodies; yield* this.holes; }
+
+  cluster(fresh = true) {
+    if (fresh) this.findPairs(0);
+    const { n, np, pa, pb, x, y, r, parent, cnt, slot, body, dead } = this;
+    for (let i = 0; i < n; i++) { parent[i] = i; cnt[i] = 0; slot[i] = -1; }
+    const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    for (let k = 0; k < np; k++) {
+      const i = pa[k], j = pb[k];
+      if (dead[i] || dead[j]) continue;
+      const dx = x[i] - x[j], dy = y[i] - y[j], s = (r[i] + r[j]) * 1.1;
+      if (dx * dx + dy * dy < s * s) { const a = find(i), b = find(j); if (a !== b) parent[a] = b; }
+    }
+    for (let i = 0; i < n; i++) if (!dead[i]) cnt[find(i)]++;
+    const roots = [];
+    for (let i = 0; i < n; i++) if (cnt[i] >= 5) { slot[i] = roots.length; roots.push(i); }
+    // ogni vecchio corpo cede la propria identità al frammento che ne contiene di più
+    const votes = new Map(), old = this.bodies, OB = old.length + 1;
+    for (let i = 0; i < n; i++) {
+      const s = slot[find(i)];
+      if (s >= 0 && body[i] >= 0) { const key = s * OB + body[i]; votes.set(key, (votes.get(key) || 0) + 1); }
+    }
+    const list = [...votes].sort((a, b) => b[1] - a[1]), out = new Array(roots.length).fill(null), used = new Set();
+    for (const [key] of list) {
+      const s = (key / OB) | 0, o = key % OB;
+      if (out[s] || used.has(o)) continue;
+      out[s] = old[o]; used.add(o);
+    }
+    for (let o = 0; o < old.length; o++) if (!used.has(o)) old[o].alive = false;
+    for (let s = 0; s < out.length; s++) if (!out[s]) out[s] = this.newBody();
+    this.bodies = out;
+    for (let i = 0; i < n; i++) body[i] = dead[i] ? -1 : slot[find(i)];
+  }
+
+  updateBodies() {
+    const { n, bodies, body, x, y, vx, vy, m, heat, mat } = this;
+    for (const b of bodies) { b.m = b.count = b.heat = b.star = b.R = b.spin = 0; b.sx = b.sy = b.su = b.sv = 0; }
+    for (let i = 0; i < n; i++) {
+      const s = body[i]; if (s < 0) continue;
+      const b = bodies[s], q = m[i];
+      b.m += q; b.sx += q * x[i]; b.sy += q * y[i]; b.su += q * vx[i]; b.sv += q * vy[i];
+      b.heat += heat[i]; b.count++; if (mat[i] === STAR) b.star++;
+    }
+    let gone = false;
+    for (const b of bodies) {
+      if (!b.count) { gone = true; continue; }
+      b.x = b.sx / b.m; b.y = b.sy / b.m; b.vx = b.su / b.m; b.vy = b.sv / b.m; b.heat /= b.count;
+    }
+    for (let i = 0; i < n; i++) {
+      const s = body[i]; if (s < 0) continue;
+      const b = bodies[s], dx = x[i] - b.x, dy = y[i] - b.y;
+      b.R += m[i] * (dx * dx + dy * dy);
+      b.spin += m[i] * (dx * (vy[i] - b.vy) - dy * (vx[i] - b.vx));
+    }
+    for (const b of bodies) if (b.count) { b.spin /= b.R + 1e-9; b.R = Math.sqrt(2 * b.R / b.m) + 2; }
+    if (gone) {
+      const keep = [], map = bodies.map(b => { if (b.count) return keep.push(b) - 1; b.alive = false; return -1; });
+      for (let i = 0; i < n; i++) if (body[i] >= 0) body[i] = map[body[i]];
+      this.bodies = keep;
+    }
+  }
+
+  // ------------------------------------------------------- azioni del giocatore
+
+  pick(x, y, slack = 0) {
+    let best = null, bd = Infinity;
+    for (const h of this.holes) { const d = Math.hypot(h.x - x, h.y - y); if (d < h.R * 1.5 + slack && d < bd) { bd = d; best = h; } }
+    if (best) return best;
+    for (let i = 0; i < this.n; i++) {
+      const s = this.body[i]; if (s < 0) continue;
+      const d = Math.hypot(this.x[i] - x, this.y[i] - y) - this.r[i];
+      if (d < bd && d < slack + 3) { bd = d; best = this.bodies[s]; }
+    }
+    return best;
+  }
+
+  _each(b, fn) { const s = this.bodies.indexOf(b); if (s >= 0) for (let i = 0; i < this.n; i++) if (this.body[i] === s) fn(i); }
+
+  setVelocity(b, vx, vy) {
+    if (b.hole) { b.vx = vx; b.vy = vy; return; }
+    const dx = vx - b.vx, dy = vy - b.vy;
+    this._each(b, i => { this.vx[i] += dx; this.vy[i] += dy; });
+    b.vx = vx; b.vy = vy;
+  }
+
+  translate(b, dx, dy) {
+    const lim = WORLD - b.R - 20;
+    dx = clamp(b.x + dx, -lim, lim) - b.x; dy = clamp(b.y + dy, -lim, lim) - b.y;
+    b.x += dx; b.y += dy;
+    if (b.hole) { b.px += dx; b.py += dy; return; }
+    this._each(b, i => { this.x[i] += dx; this.px[i] += dx; this.y[i] += dy; this.py[i] += dy; });
+  }
+
+  setMass(b, M) {
+    if (b.hole) { b.m = M; b.R = holeRadius(M); return; }
+    const k = M / b.m;
+    this._each(b, i => { this.m[i] *= k; });
+    b.m = M;
+  }
+
+  remove(b) {
+    b.alive = false;
+    if (b.hole) { this.holes.splice(this.holes.indexOf(b), 1); return; }
+    this._each(b, i => { this.dead[i] = 1; });
+    this.compact(); this.updateBodies();
+  }
+
+  escapeVelocity(b) { return Math.sqrt(2 * b.m / b.R); }
+
+  explode(b, x, y, power) {
+    const R = Math.max(b.R, 8);
+    const v = b.hole ? 260 * power : Math.max(26, this.escapeVelocity(b)) * 1.55 * power;
+    this.shocks.push({ x, y, r: 0, R, v, heat: 0.9 * Math.sqrt(power), speed: 620, max: R * 2 + 260 * power });
+    this.events.push({ type: 'explosion', x, y, vx: b.vx, vy: b.vy, R, power, v });
+  }
+
+  // taglia i corpi attraversati dal segmento e ne spinge via le metà
+  slice(x0, y0, x1, y1, force) {
+    const L = Math.hypot(x1 - x0, y1 - y0); if (L < 4) return 0;
+    const ux = (x1 - x0) / L, uy = (y1 - y0) / L, hit = new Set();
+    const { n, body, m, heat } = this;
+    const kerf = 3.4;
+    for (let i = 0; i < n; i++) {
+      const dx = this.x[i] - x0, dy = this.y[i] - y0, t = dx * ux + dy * uy, s = -dx * uy + dy * ux;
+      if (body[i] >= 0 && t > -3 && t < L + 3 && Math.abs(s) < kerf) hit.add(body[i]);
+    }
+    for (const s of hit) {
+      const b = this.bodies[s];
+      let mp = 0, mm = 0;
+      for (let i = 0; i < n; i++) if (body[i] === s) { if (-(this.x[i] - x0) * uy + (this.y[i] - y0) * ux > 0) mp += m[i]; else mm += m[i]; }
+      if (!mp || !mm) continue;
+      const v = Math.max(14, this.escapeVelocity(b)) * 1.15 * force;
+      const vp = v * mm / (mp + mm), vm = v * mp / (mp + mm);
+      for (let i = 0; i < n; i++) if (body[i] === s) {
+        const side = -(this.x[i] - x0) * uy + (this.y[i] - y0) * ux, a = side > 0 ? vp : -vm;
+        this.vx[i] += -uy * a; this.vy[i] += ux * a;
+        const near = Math.exp(-Math.abs(side) / 5);
+        heat[i] = Math.min(1.8, heat[i] + 1.5 * near);
+        const push = side > 0 ? 1.6 : -1.6;  // fessura iniziale
+        this.x[i] += -uy * push; this.y[i] += ux * push;
+      }
+      const c = (b.x - x0) * ux + (b.y - y0) * uy, half = Math.min(b.R, L);
+      this.events.push({ type: 'slice', x0: x0 + ux * (c - half), y0: y0 + uy * (c - half), x1: x0 + ux * (c + half), y1: y0 + uy * (c + half), vx: b.vx, vy: b.vy, R: b.R });
+    }
+    if (hit.size) { this.cluster(); this.updateBodies(); }
+    return hit.size;
+  }
+
+  // fotografia dello stato, per annullare un'azione
+  save() {
+    const n = this.n, a = {};
+    for (const k of STATE) a[k] = this[k].slice(0, n);
+    const copy = b => ({ ...b, trail: b.trail.slice() });
+    return { n, a, bodies: this.bodies.map(copy), holes: this.holes.map(copy), shocks: this.shocks.map(q => ({ ...q })), time: this.time };
+  }
+  restore(s) {
+    for (const b of this.all()) b.alive = false;
+    this.n = s.n; this.np = 0; this.dead.fill(0);
+    for (const k of STATE) this[k].set(s.a[k]);
+    this.bodies = s.bodies; this.holes = s.holes; this.shocks = s.shocks; this.events.length = 0;
+  }
+
+  // corpo che domina gravitazionalmente un punto
+  dominant(x, y, except) {
+    let best = null, bg = 0;
+    for (const b of this.all()) {
+      if (b === except) continue;
+      const d = Math.hypot(b.x - x, b.y - y);
+      if (d < b.R * 0.9) continue;
+      const g = b.m / (d * d);
+      if (g > bg) { bg = g; best = b; }
+    }
+    return best;
+  }
+
+  circular(x, y, except, m = 0, dir = 1) {
+    const c = this.dominant(x, y, except);
+    if (!c) return null;
+    const dx = x - c.x, dy = y - c.y, d = Math.hypot(dx, dy), v = orbitSpeed(c, d, m) * dir;
+    return { vx: c.vx - dy / d * v, vy: c.vy + dx / d * v, center: c };
+  }
+
+  // traiettoria prevista trattando i corpi come punti
+  predict(target, probe, steps = 420, dt = 1 / 24) {
+    const P = [];
+    for (const b of this.all()) if (b.hole || b.count > 40 || b === target) P.push({ x: b.x, y: b.y, vx: b.vx, vy: b.vy, m: b.m, R: b.R, me: b === target });
+    P.sort((a, b) => b.m - a.m);
+    if (P.length > 14) { const keep = P.slice(0, 14), t = P.find(p => p.me); if (t && !keep.includes(t)) keep.push(t); P.length = 0; P.push(...keep); }
+    if (probe) P.push({ ...probe, me: true });
+    const me = P.find(p => p.me), out = [];
+    if (!me) return { path: out, hit: false };
+    for (let s = 0; s < steps; s++) {
+      for (const a of P) {
+        let gx = 0, gy = 0;
+        for (const b of P) if (a !== b) {
+          const dx = b.x - a.x, dy = b.y - a.y, d2 = dx * dx + dy * dy + 60, k = b.m / (d2 * Math.sqrt(d2));
+          gx += dx * k; gy += dy * k;
+        }
+        a.gx = gx; a.gy = gy;
+      }
+      for (const a of P) { a.vx += a.gx * dt; a.vy += a.gy * dt; a.x += a.vx * dt; a.y += a.vy * dt; }
+      out.push(me.x, me.y);
+      for (const b of P) if (b !== me && Math.hypot(b.x - me.x, b.y - me.y) < b.R + me.R * 0.8) return { path: out, hit: true };
+      if (Math.abs(me.x) > WORLD || Math.abs(me.y) > WORLD) break;
+    }
+    return { path: out, hit: false };
+  }
+}
+
+// velocità circolare attorno a un disco: da vicino attira più di una massa puntiforme (sviluppo in R/r)
+export function orbitSpeed(c, r, m = 0) {
+  const q = c.hole ? 0 : Math.min(0.95, (c.R || 0) / r) ** 2;
+  return Math.sqrt((c.m * (1 + q * (0.375 + q * (0.234 + q * 0.171))) + m) / r);
+}
+export function holeRadius(m) { return 25 * Math.sqrt(m / 1e7); }
+export function clamp(v, a, b) { return v < a ? a : v > b ? b : v; }

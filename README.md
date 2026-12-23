@@ -1,0 +1,19 @@
+# Gravy
+
+Sandbox gravitazionale 2D per browser: ogni corpo è fatto di granelli tenuti insieme solo dalla propria gravità.
+
+- `npm start` avvia un server locale su http://localhost:5178
+- `npm run build` crea `dist/gravy.html`, un file unico apribile con un doppio clic
+- `npm test` controlla stabilità, conservazione del momento angolare, tagli, esplosioni, scenari e tempi
+
+## Struttura
+
+| File | Contenuto |
+| --- | --- |
+| `src/physics.js` | gravità Barnes-Hut, contatti PBD con attrito e calore, corpi come componenti connesse, azioni |
+| `src/scenes.js` | tipi di massa e scenari |
+| `src/shaders.js` | radiance cascades, onde gravitazionali, granelli, lente dei buchi neri, bloom, tono |
+| `src/renderer.js` | catena di rendering WebGL 2 |
+| `src/main.js` | ciclo, strumenti, interfaccia |
+
+Unità: G = 1; una "Terra" vale 1e6 di massa e 10 unità al secondo valgono 1 km/s.
