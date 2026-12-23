@@ -1,1 +1,1 @@
-{"name":"gravy","private":true,"type":"module","scripts":{"start":"python3 -m http.server 5178","test":"node test/physics.test.mjs","build":"node build.mjs"}}
+{"name":"gravy","private":true,"type":"module","scripts":{"start":"node build.mjs && python3 -m http.server 5178","test":"node build.mjs --check && node test/physics.test.mjs","build":"node build.mjs"}}

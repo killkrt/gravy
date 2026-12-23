@@ -3,7 +3,7 @@
 Sandbox gravitazionale 2D per browser: ogni corpo è fatto di granelli tenuti insieme solo dalla propria gravità.
 
 - `npm start` avvia un server locale su http://localhost:5178
-- `npm run build` crea `dist/gravy.html`, un file unico apribile con un doppio clic
+- `npm run build` aggiorna in `index.html` la versione di script e stile (da fare prima di pubblicare, altrimenti la cache può servire file vecchi) e crea `dist/gravy.html`, un file unico apribile con un doppio clic
 - `npm test` controlla stabilità, conservazione del momento angolare, tagli, esplosioni, scenari e tempi
 
 ## Struttura
