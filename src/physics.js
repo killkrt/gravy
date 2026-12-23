@@ -2,10 +2,13 @@
 //  - gravità: quadtree Barnes-Hut, valutato una volta per foglia con sviluppo al primo ordine
 //  - contatti: Position Based Dynamics a sottopassi, con attrito e rotazione dei granelli
 //  - corpi: componenti connesse del grafo dei contatti, con identità stabile nel tempo
+//  - luce: le stelle scaldano le facce esposte; il ghiaccio sublima in vapore, che la luce spinge via (code delle comete)
 
 export const WORLD = 6400;            // semilato del dominio simulato
 export const DT = 1 / 60;
-export const ROCK = 0, STAR = 1, DUST = 2;   // la polvere di anelli e fasce non urta sé stessa, solo i corpi
+// La polvere di anelli e fasce (DUST) non urta sé stessa, solo i corpi. Il ghiaccio (ICE) è roccia che sublima alla luce;
+// il vapore (GAS) non urta nulla e svanisce: il suo `base` è la vita che gli resta, da 1 a 0.
+export const ROCK = 0, STAR = 1, DUST = 2, ICE = 3, GAS = 4;
 
 const CELL = 12;
 const GRID = Math.ceil((2 * WORLD + 200) / CELL);
@@ -19,7 +22,16 @@ const HEAT_PER_V2 = 5.2e-5;
 const V_MAX = 1500;
 const GW = 1e-14;                     // onde gravitazionali: quanta energia perdono due buchi neri in orbita reciproca
 
-const STATE = ['x', 'y', 'px', 'py', 'vx', 'vy', 'w', 'r', 'm', 'heat', 'base', 'cr', 'cg', 'cb', 'mat', 'nc', 'body'];
+// Luce: il flusso è massa della stella / distanza², come la gravità. Nel Sistema vale 84 sul primo pianeta e 8 sulla cometa.
+const RAYS = 4096;                    // risoluzione angolare delle ombre attorno a ogni stella
+const SUNS = 4;
+const WARM = 0.03;                    // calore di equilibrio di una faccia illuminata, per radice del flusso
+const SNOW = 4;                       // sotto questo flusso il ghiaccio non sublima
+const PUFF = 0.01;                    // frazione di massa che un granello perde a ogni sbuffo
+const PUSH = 14;                      // spinta della luce sul vapore, per radice del flusso
+const GAS_MAX = 1500;
+
+const STATE = ['x', 'y', 'px', 'py', 'vx', 'vy', 'w', 'r', 'm', 'heat', 'base', 'cr', 'cg', 'cb', 'mat', 'nc', 'body', 'lit', 'lx', 'ly'];
 
 const SYL_A = ['Ka', 'Ve', 'Or', 'Ny', 'Tha', 'Li', 'Es', 'Mi', 'Ur', 'Ca', 'Zo', 'Ae', 'Bel', 'Sa', 'Ira', 'Do'];
 const SYL_B = ['ra', 'lo', 'mi', 'the', 'ssa', 'ne', 'ri', 'du', 'va', 'li', 'xo', 'na'];
@@ -54,6 +66,8 @@ export class Sim {
     this.r = f64(); this.m = f64();
     this.heat = f32(); this.base = f32();   // calore, e calore di equilibrio quando è sepolto
     this.cr = f32(); this.cg = f32(); this.cb = f32();
+    this.lit = f32(); this.lx = f32(); this.ly = f32();   // luce ricevuta: flusso, e flusso con la direzione
+    this.depth = new Float32Array(RAYS);
     this.mat = new Uint8Array(max);
     this.nc = new Uint8Array(max);          // contatti nell'ultimo sottopasso
     this.dead = new Uint8Array(max);
@@ -91,7 +105,7 @@ export class Sim {
     this.holes = []; this.bodies = []; this.shocks = [];
     this.events = [];
     this.plan = [];                         // colpi di scena degli scenari: { in: secondi mancanti, run(sim) }
-    this.time = 0; this.steps = 0; this.lost = 0;
+    this.time = 0; this.steps = 0; this.lost = 0; this.gas = 0;
     this.dead.fill(0); this.body.fill(-1);
   }
 
@@ -105,6 +119,7 @@ export class Sim {
     this.r[i] = r; this.m[i] = m; this.heat[i] = heat; this.base[i] = base;
     this.cr[i] = col[0]; this.cg[i] = col[1]; this.cb[i] = col[2];
     this.mat[i] = mat; this.nc[i] = 6; this.dead[i] = 0; this.body[i] = -1;
+    this.lit[i] = this.lx[i] = this.ly[i] = 0;
     return i;
   }
 
@@ -112,7 +127,7 @@ export class Sim {
     const id = this.nextId++;
     return {
       id, name: name || makeName(id), alive: true, hole: false, m: 0, x: 0, y: 0, vx: 0, vy: 0,
-      count: 0, R: 0, spin: 0, heat: 0, star: 0, trail: [], born: this.time,
+      count: 0, R: 0, spin: 0, heat: 0, star: 0, ice: 0, trail: [], born: this.time,
     };
   }
 
@@ -252,6 +267,7 @@ export class Sim {
     let FX = 0, FY = 0, MM = 0;
     for (let i = 0; i < n; i++) { FX += m[i] * ax[i]; FY += m[i] * ay[i]; MM += m[i]; }
     if (MM) { FX /= MM; FY /= MM; for (let i = 0; i < n; i++) { ax[i] -= FX; ay[i] -= FY; } }
+    if (this.gas) this._blow();
     for (const h of holes) {
       const s2 = h.R * h.R * HOLE_SOFT;
       for (let i = 0; i < n; i++) {
@@ -273,6 +289,7 @@ export class Sim {
     for (let k = 0; k < this.nu; k++) head[used[k]] = -1;
     let np = 0, nu = 0;
     for (let i = 0; i < n; i++) {
+      if (mat[i] === GAS) continue;
       const gx = ((x[i] + GRID_OFF) / CELL) | 0, gy = ((y[i] + GRID_OFF) / CELL) | 0;
       const X = x[i], Y = y[i], ri = r[i], dust = mat[i] === DUST;
       for (let cy = gy - 1; cy <= gy + 1; cy++) for (let cx = gx - 1; cx <= gx + 1; cx++) {
@@ -354,7 +371,7 @@ export class Sim {
   // -------------------------------------------------------------------- passo
 
   step(dt = DT) {
-    const { x, y, px, py, vx, vy, heat, base, mat, nc, dead, holes } = this;
+    const { x, y, px, py, vx, vy, r, heat, base, mat, nc, lit, dead, holes } = this;
     let n = this.n;
     this.sparks = 0;
     for (let i = 0; i < n; i++) { px[i] = x[i]; py[i] = y[i]; }
@@ -372,29 +389,91 @@ export class Sim {
     if (holes.length > 1) this._radiate(dt);
     for (const o of holes) { o.vx += o.ax * dt; o.vy += o.ay * dt; o.x += o.vx * dt; o.y += o.vy * dt; }
 
-    let killed = 0;
+    let killed = 0, gas = 0;
     for (let i = 0; i < n; i++) {
+      if (mat[i] === GAS) { gas++; base[i] -= dt / (2 * r[i]) * (1 + 0.12 * Math.sqrt(lit[i])); if (base[i] <= 0) { dead[i] = 1; killed++; continue; } }
       const buried = nc[i] >= 5, q = heat[i];
       let target = 0, rate;
       if (mat[i] === STAR) { target = buried ? 1.05 : nc[i] > 1 ? 0.95 : 0.3; rate = nc[i] > 1 ? 0.7 : 0.16; }
       else if (mat[i] === DUST) { target = base[i]; rate = 0.16 + 0.35 * q; }   // la polvere di stelle resta accesa
       else if (buried) { target = base[i]; rate = q > target ? 0.12 + 0.3 * q * q : 0.25; }
       else rate = 0.16 + 0.35 * q;
+      if (lit[i] > 0 && mat[i] !== ICE && mat[i] !== GAS) {   // il ghiaccio resta freddo: il calore se ne va con il vapore
+        const warm = WARM * Math.sqrt(lit[i]);
+        if (warm > target) { target = warm; if (q < warm) rate = 1; }
+      }
       heat[i] = q + (target - q) * rate * dt;
       const v2 = vx[i] * vx[i] + vy[i] * vy[i];
       if (v2 > V_MAX * V_MAX) { const k = V_MAX / Math.sqrt(v2); vx[i] *= k; vy[i] *= k; }
-      if (!(Math.abs(x[i]) < WORLD && Math.abs(y[i]) < WORLD)) { dead[i] = 1; killed++; this.lost++; }
+      if (!(Math.abs(x[i]) < WORLD && Math.abs(y[i]) < WORLD)) { dead[i] = 1; killed++; if (mat[i] !== GAS) this.lost++; }
     }
     if (holes.length) killed += this._accrete(dt);
+    this.gas = gas; this._sublime(dt);
 
-    if (this.steps % 6 === 0) this.cluster(false);
+    const slow = this.steps % 6 === 0;
+    if (slow) this.cluster(false);
     if (killed) this.compact();
     this.steps++; this.time += dt;
     this.updateBodies();
+    if (slow) this._light();
     if (this.steps % 4 === 0) for (const b of this.all()) if (b.hole || b.count > 14) {
       const L = b.trail.length;             // un frammento che eredita il nome ricomincia la scia
       if (L && Math.hypot(b.trail[L - 2] - b.x, b.trail[L - 1] - b.y) > 24 + Math.hypot(b.vx, b.vy) * 0.2) b.trail.length = 0;
       b.trail.push(b.x, b.y); if (b.trail.length > 640) b.trail.splice(0, 2);
+    }
+  }
+
+  // -------------------------------------------------------------------- luce
+
+  // Quanta luce riceve ogni granello. Per ogni stella, una mappa di profondità angolare: in ciascuna direzione è illuminato
+  // solo il primo granello solido. Polvere e vapore ricevono luce ma non fanno ombra.
+  _light() {
+    const { n, x, y, r, mat, body, lit, lx, ly, depth, gx: ang, gy: dist } = this, K = RAYS / (2 * Math.PI);
+    lit.fill(0, 0, n); lx.fill(0, 0, n); ly.fill(0, 0, n);
+    const suns = this.bodies.filter(b => b.count >= 60 && b.star > b.count * 0.4).sort((a, b) => b.m - a.m).slice(0, SUNS);
+    for (const s of suns) {
+      const own = this.bodies.indexOf(s), R2 = s.R * s.R;
+      depth.fill(Infinity);
+      for (let i = 0; i < n; i++) {
+        const dx = x[i] - s.x, dy = y[i] - s.y, d = dist[i] = Math.sqrt(dx * dx + dy * dy) + 1e-6, a = ang[i] = (Math.atan2(dy, dx) + Math.PI) * K;
+        if (mat[i] === DUST || mat[i] === GAS || body[i] === own) continue;
+        const h = Math.min(RAYS / 4, r[i] / d * K);
+        for (let k = Math.floor(a - h), e = Math.floor(a + h); k <= e; k++) { const c = (k + RAYS) % RAYS; if (d < depth[c]) depth[c] = d; }
+      }
+      for (let i = 0; i < n; i++) {
+        if (mat[i] === STAR) continue;
+        const d = dist[i], h = Math.min(RAYS / 4, r[i] / d * K), a = Math.floor(ang[i] - h), e = Math.floor(ang[i] + h);
+        let seen = 0;
+        for (let k = a; k <= e; k++) if (d <= depth[(k + RAYS) % RAYS] + r[i] * 0.5) seen++;
+        if (!seen) continue;
+        const f = s.m / Math.max(d * d, R2) * seen / (e - a + 1);
+        lit[i] += f; lx[i] += (x[i] - s.x) / d * f; ly[i] += (y[i] - s.y) / d * f;
+      }
+    }
+  }
+
+  // Il vapore è così rado che lo muovono solo la luce e i buchi neri: con la gravità dei corpi ricadrebbe sulla cometa.
+  // La spinta segue la radice del flusso, così la coda è visibile da lontano e non smisurata da vicino
+  _blow() {
+    const { n, mat, ax, ay, lx, ly } = this;
+    for (let i = 0; i < n; i++) if (mat[i] === GAS) {
+      const k = PUSH / Math.sqrt(Math.sqrt(lx[i] * lx[i] + ly[i] * ly[i]) + 1e-6); ax[i] = lx[i] * k; ay[i] = ly[i] * k;
+    }
+  }
+
+  // il ghiaccio illuminato si consuma a sbuffi: massa e quantità di moto passano al vapore
+  _sublime(dt) {
+    const { n, x, y, vx, vy, r, m, mat, dead, body, lit, lx, ly, random } = this;
+    for (let i = 0; i < n; i++) {
+      if (mat[i] !== ICE || lit[i] <= SNOW || dead[i]) continue;
+      if (this.gas >= GAS_MAX || this.n > this.max - GAS_MAX) return;
+      if (random() > Math.min(5, 0.25 * (lit[i] - SNOW)) * dt) continue;
+      const f = Math.sqrt(lx[i] * lx[i] + ly[i] * ly[i]) + 1e-6, a = (random() - .5) * 2.4, c = Math.cos(a), s = Math.sin(a), v = 8 + 16 * random();
+      const ux = -(lx[i] * c - ly[i] * s) / f, uy = -(lx[i] * s + ly[i] * c) / f, dm = m[i] * PUFF, j = .7 + .5 * random();
+      const g = this.addGrain(x[i] + ux * r[i], y[i] + uy * r[i], vx[i] + ux * v, vy[i] + uy * v, 2 + 1.6 * random(), dm, [.30 * j, .66 * j, j], 0, 1, GAS);
+      this.lit[g] = lit[i]; this.lx[g] = lx[i]; this.ly[g] = ly[i]; this.gas++;
+      m[i] -= dm; r[i] *= Math.sqrt(1 - PUFF); vx[i] -= ux * v * PUFF / (1 - PUFF); vy[i] -= uy * v * PUFF / (1 - PUFF);
+      if (r[i] < 1.4) { mat[i] = GAS; this.base[i] = 1; this.heat[i] = 0; body[i] = -1; this.gas++; }   // consumato: svanisce anche il resto
     }
   }
 
@@ -468,7 +547,7 @@ export class Sim {
   compact() {
     const { dead } = this;
     const arr = [this.x, this.y, this.px, this.py, this.ox, this.oy, this.vx, this.vy, this.ax, this.ay, this.w, this.r, this.m,
-      this.heat, this.base, this.cr, this.cg, this.cb, this.mat, this.nc, this.body];
+      this.heat, this.base, this.cr, this.cg, this.cb, this.mat, this.nc, this.body, this.lit, this.lx, this.ly];
     let n = this.n;
     for (let i = 0; i < n; i++) {
       if (!dead[i]) continue;
@@ -524,12 +603,12 @@ export class Sim {
 
   updateBodies() {
     const { n, bodies, body, x, y, vx, vy, m, heat, mat } = this;
-    for (const b of bodies) { b.m = b.count = b.heat = b.star = b.R = b.spin = 0; b.sx = b.sy = b.su = b.sv = 0; }
+    for (const b of bodies) { b.m = b.count = b.heat = b.star = b.ice = b.R = b.spin = 0; b.sx = b.sy = b.su = b.sv = 0; }
     for (let i = 0; i < n; i++) {
       const s = body[i]; if (s < 0) continue;
       const b = bodies[s], q = m[i];
       b.m += q; b.sx += q * x[i]; b.sy += q * y[i]; b.su += q * vx[i]; b.sv += q * vy[i];
-      b.heat += heat[i]; b.count++; if (mat[i] === STAR) b.star++;
+      b.heat += heat[i]; b.count++; if (mat[i] === STAR) b.star++; else if (mat[i] === ICE) b.ice++;
     }
     let gone = false;
     for (const b of bodies) {
@@ -647,6 +726,7 @@ export class Sim {
     for (const b of this.all()) b.alive = false;
     this.n = s.n; this.np = 0; this.dead.fill(0);
     for (const k of STATE) this[k].set(s.a[k]);
+    this.gas = 0; for (let i = 0; i < s.n; i++) if (this.mat[i] === GAS) this.gas++;
     this.bodies = s.bodies; this.holes = s.holes; this.shocks = s.shocks; this.plan = s.plan; this.events.length = 0;
   }
 

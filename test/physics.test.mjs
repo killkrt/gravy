@@ -2,7 +2,7 @@
 // Senza argomenti lancia ogni caso in un processo separato, poi misura i tempi da soli (così non si disturbano).
 import { spawn as proc } from 'node:child_process';
 import { availableParallelism } from 'node:os';
-import { Sim } from '../src/physics.js';
+import { Sim, GAS } from '../src/physics.js';
 import { spawn, loadScene, SCENES } from '../src/scenes.js';
 import { rng } from '../src/physics.js';
 let fail = 0;
@@ -91,6 +91,38 @@ for (const [key, secs, want] of [['otto', 90, 3], ['carillon', 75, 6]]) CASES['o
   const s = mk(); loadScene(s, key); run_(s, secs); const n = s.bodies.filter(b => b.count > 40).length;
   ok(n === want, `${key}: ancora ${n} corpi su ${want} dopo ${secs} s`);
 };
+// luce delle stelle
+const grains = (s, b) => Array.from({ length: s.n }, (_, i) => i).filter(i => s.bodies[s.body[i]] === b);
+CASES.luce = () => {
+  const s = mk(); spawn(s, 'stella', { x: 0, y: 0, size: 1500 }); const p = spawn(s, 'asteroide', { x: 420, y: 0, vy: 170, size: 220 }); run_(s, 4);
+  const a = Math.atan2(p.y, p.x), side = k => { const g = grains(s, p).filter(i => k * ((s.x[i] - p.x) * Math.cos(a) + (s.y[i] - p.y) * Math.sin(a)) > p.R * .6); return [g.reduce((q, i) => q + s.heat[i], 0) / g.length, g.reduce((q, i) => q + s.lit[i], 0) / g.length]; };
+  const [day, sun] = side(-1), [night, dark] = side(1);
+  ok(sun > 20 && dark < sun * .02, `luce: illumina solo la faccia esposta (flusso ${sun.toFixed(1)} contro ${dark.toFixed(2)})`);
+  ok(day > .06 && day > night * 4, `luce: scalda il giorno, non la notte (calore ${day.toFixed(3)} contro ${night.toFixed(3)})`);
+};
+CASES.chioma = () => {
+  const s = mk(), c0 = 220; spawn(s, 'stella', { x: 0, y: 0, size: 1500 }); const c = spawn(s, 'ghiaccio', { x: 700, y: 0, vy: 135, size: c0 }), m0 = c.m;
+  let M0 = 0; for (let i = 0; i < s.n; i++) M0 += s.m[i];
+  run_(s, 3.5); let M = 0, out = 0, k = 0, dot = 0;
+  for (let i = 0; i < s.n; i++) { M += s.m[i]; if (s.mat[i] !== GAS || s.base[i] > .6) continue; const d = Math.hypot(c.x, c.y); dot += ((s.x[i] - c.x) * c.x + (s.y[i] - c.y) * c.y) / d; if (Math.hypot(s.x[i], s.y[i]) > d) out++; k++; }
+  ok(k > 60 && out > k * .9 && dot / k > 40, `chioma: ${k} granelli di vapore maturo, ${(100 * out / k).toFixed(0)}% dal lato opposto alla stella, coda media ${(dot / k).toFixed(0)}`);
+  ok(M <= M0 * (1 + 1e-9) && M > M0 * .9999 && c.m < m0, `chioma: la cometa si consuma (${(100 * c.m / m0).toFixed(1)}% della massa) e nulla si crea`);
+  const shot = s.save(); let g0 = s.gas; run_(s, 1); s.restore(shot); let g = 0; for (let i = 0; i < s.n; i++) if (s.mat[i] === GAS) g++; ok(g === g0 && s.gas === g0 && g > k, 'chioma: annullando il vapore torna com’era');
+  const far = mk(); spawn(far, 'stella', { x: 0, y: 0, size: 1500 }); spawn(far, 'ghiaccio', { x: 2600, y: 0, vy: 60 }); run_(far, 5); ok(!far.gas, 'chioma: lontano dalla stella il ghiaccio resta intatto');
+  const none = mk(); spawn(none, 'ghiaccio', { x: 0, y: 0 }); run_(none, 5); ok(!none.gas, 'chioma: senza stelle non succede nulla');
+};
+CASES.eclissi = () => {
+  const s = mk(); spawn(s, 'stella', { x: 0, y: 0, size: 1500 }); spawn(s, 'roccioso', { x: 450, y: 0, size: 1000 }); const c = spawn(s, 'ghiaccio', { x: 640, y: 0, size: 60 });
+  s._light(); const dark = grains(s, c).reduce((q, i) => q + s.lit[i], 0); s.translate(c, 0, 300); s._light(); const day = grains(s, c).reduce((q, i) => q + s.lit[i], 0);
+  ok(dark === 0 && day > 50, `eclissi: all’ombra di un pianeta la cometa non riceve luce (${dark.toFixed(1)} contro ${day.toFixed(0)})`);
+};
+CASES.sciame = () => {
+  const s = mk(); spawn(s, 'azzurra', { x: 0, y: 0, size: 2400 });
+  for (let k = 0; k < 20; k++) { const a = k * .314; spawn(s, 'ghiaccio', { x: 520 * Math.cos(a), y: 520 * Math.sin(a), vx: -245 * Math.sin(a), vy: 245 * Math.cos(a), size: 80 }); }
+  let top = 0; for (let i = 0; i < 900; i++) { s.step(); top = Math.max(top, s.gas); }
+  ok(top > 800 && top <= 1501, `sciame: il vapore resta entro il limite (massimo ${top})`);
+};
+CASES['ordine:chiome'] = () => { const s = mk(); loadScene(s, 'chiome'); run_(s, 40); const n = s.bodies.filter(b => b.ice > 60).length; ok(n === 3, `chiome: dopo 40 s ci sono ancora ${n} comete su 3`); };
 CASES.genesi = () => { const s = mk(); loadScene(s, 'genesi'); run_(s, 25); const n = s.bodies.filter(b => b.count > 100 && !b.star).length; ok(n >= 4, `genesi: ${n} pianeti nati in 25 s`); };
 for (const key of Object.keys(SCENES)) CASES['scena:' + key] = () => {
   const s = mk(); loadScene(s, key); const n0 = s.n;
@@ -99,7 +131,7 @@ for (const key of Object.keys(SCENES)) CASES['scena:' + key] = () => {
   ok(nan === 0, `${key}: ${n0}->${s.n} granelli | ${s.bodies.filter(b => b.count > 40).map(b => `${b.name}:${b.count}`).join(' ')} | persi ${s.lost}`);
 };
 const TIMING = () => {
-  for (const key of ['sistema', 'orizzonte', 'anelli', 'galassie']) {
+  for (const key of ['sistema', 'orizzonte', 'anelli', 'galassie', 'chiome']) {
     const s = mk(); loadScene(s, key); for (let i = 0; i < 60; i++) s.step();
     const t0 = performance.now(); for (let i = 0; i < 200; i++) s.step();
     const ms = (performance.now() - t0) / 200;

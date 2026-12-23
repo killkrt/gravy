@@ -21,13 +21,14 @@ export const FULL_VS = HEAD + `
 out vec2 vUv;
 void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); vUv = p; gl_Position = vec4(p*2.-1., 0., 1.); }`;
 
-const GRAIN_VS = body => HEAD + HEAT + `
-layout(location=0) in vec4 aA;   // x, y, raggio, calore
+const GRAIN_VS = (body, gas) => HEAD + HEAT + `
+layout(location=0) in vec4 aA;   // x, y, raggio, calore; raggio negativo: vapore, e al posto del calore la vita che resta
 layout(location=1) in vec4 aB;   // colore, flag stella
 uniform vec2 uCam, uScale; uniform float uGrow, uMinR;
 out vec2 vQ; flat out vec3 vCol; flat out float vHeat, vFlag, vAmp; out vec2 vUv, vWorld;
 void main(){
   vec2 q = vec2(gl_VertexID&1, gl_VertexID>>1)*2.-1.;
+  if(aA.z < 0.){ ${gas} }
   float r = aA.z*uGrow, rd = max(r, uMinR);
   vAmp = (r*r)/(rd*rd); vQ = q*${body}; vCol = aB.rgb; vHeat = aA.w; vFlag = aB.w > 0. ? 1. : 0.;
   vec2 c = (aA.xy + q*rd*${body} - uCam)*uScale;
@@ -35,18 +36,27 @@ void main(){
 }`;
 
 // --- mappa di emissione e densità, ingresso dell'illuminazione globale
-export const SCENE_VS = GRAIN_VS('1.');
+export const SCENE_VS = GRAIN_VS('1.', 'gl_Position = vec4(2.,2.,2.,1.); return;');   // il vapore è trasparente: non fa ombra
 export const SCENE_FS = HEAD + HEAT + `
 in vec2 vQ; flat in vec3 vCol; flat in float vHeat, vFlag, vAmp; out vec4 o;
 void main(){ float k = smoothstep(1., .25, length(vQ))*vAmp; if(k<=0.) discard; o = vec4(emission(vCol,vHeat,vFlag)*k, k); }`;
 
 // --- granelli visibili
-export const GRAIN_VS_MAIN = GRAIN_VS('1.12');
+export const GRAIN_VS_MAIN = GRAIN_VS('1.12', `
+    if(uGrow > 1.2){ gl_Position = vec4(2.,2.,2.,1.); return; }     // niente legante scuro
+    float life = aA.w, R = -aA.z*(2.6 + 7.*(1.-life)), D = max(R, uMinR*2.);   // si allarga mentre si dirada
+    vAmp = (R*R)/(D*D)*life*min(1., (1.-life)*12.+.25)*(14./(R*R)+.05); vQ = q; vCol = aB.rgb; vHeat = 0.; vFlag = -1.;
+    vec2 g = (aA.xy + q*D - uCam)*uScale; vUv = g*.5+.5; vWorld = aA.xy; gl_Position = vec4(g, 0., 1.); return;`)
 export const GRAIN_FS = HEAD + HEAT + NOISE + `
 in vec2 vWorld; in vec2 vQ; in vec2 vUv; flat in vec3 vCol; flat in float vHeat, vFlag, vAmp; out vec4 o;
 uniform sampler2D uLight, uDir; uniform vec2 uRcScale; uniform float uFill, uTime, uPx;
 void main(){
   float d = length(vQ), aa = fwidth(d)*1.2;
+  if(vFlag < -.5){   // vapore: luce diffusa della stella più una fluorescenza propria, sommate allo sfondo
+    if(d>=1.) discard;
+    float k = 1.-d*d; vec3 S = texture(uLight, (vUv-.5)*uRcScale+.5).rgb;
+    o = vec4(vCol*(S*1.5+.38)*k*k*vAmp, 0.); return;
+  }
   float a = (1.-smoothstep(1.-aa, 1.+aa*.2, d))*min(1., vAmp*1.3);
   if(a<=0.) discard;
   vec2 ruv = (vUv-.5)*uRcScale+.5;

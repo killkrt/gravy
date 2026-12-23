@@ -1,5 +1,5 @@
 // Materiali e scenari di partenza.
-import { ROCK, STAR, DUST, orbitSpeed } from './physics.js';
+import { ROCK, STAR, DUST, ICE, orbitSpeed } from './physics.js';
 
 const hex = h => [1, 3, 5].map(i => Math.pow(parseInt(h.slice(i, i + 2), 16) / 255, 2.2));
 const mix = (a, b, t) => a.map((v, i) => v + (b[i] - v) * t);
@@ -25,7 +25,7 @@ const starShade = tint => { const T = hex(tint); return () => (t, a, rnd) => ({ 
 
 export const TYPES = {
   asteroide: { label: 'Asteroide', min: 12, def: 46, max: 220, grain: 2.6, density: 185, mat: ROCK, sw: ['#9a8272', '#54443c'], shade: layered({ core: '#6d5a4e', mantle: '#7e6a5c', crust: '#a08a78', patch: '#6b5950', coreHeat: 0 }) },
-  ghiaccio: { label: 'Cometa', min: 12, def: 80, max: 320, grain: 2.6, density: 120, mat: ROCK, sw: ['#e6f7ff', '#7fb4cc'], shade: layered({ core: '#7fa6b8', mantle: '#b4dbe8', crust: '#eefaff', patch: '#9fd0e2', coreHeat: 0 }) },
+  ghiaccio: { label: 'Cometa', min: 12, def: 80, max: 320, grain: 2.6, density: 120, mat: ICE, sw: ['#e6f7ff', '#7fb4cc'], shade: layered({ core: '#7fa6b8', mantle: '#b4dbe8', crust: '#eefaff', patch: '#9fd0e2', coreHeat: 0 }) },
   roccioso: { label: 'Roccioso', min: 150, def: 620, max: 1600, grain: 2.6, density: 185, mat: ROCK, sw: ['#e2895a', '#7a3524'], shade: layered({ core: '#8a3a22', mantle: '#8e4630', crust: '#dc8656', patch: '#b85f3b', cap: '#f6e6d8' }) },
   oceanico: { label: 'Oceanico', min: 150, def: 720, max: 1600, grain: 2.6, density: 185, mat: ROCK, sw: ['#3f9fd0', '#1c4f7c'], shade: layered({ core: '#8c4426', mantle: '#75543f', crust: '#2c86bd', patch: '#6fa466', cap: '#f2fbff', patchAt: 0.35 }) },
   gigante: { label: 'Gigante', min: 500, def: 1100, max: 2200, grain: 3.6, density: 210, mat: ROCK, sw: ['#efcfa4', '#a5674c'], shade: layered({ core: '#94523a', mantle: '#c08a62', crust: '#f0d0a2', patch: '#d39a72', coreHeat: 0.4 }) },
@@ -183,9 +183,9 @@ export const SCENES = {
     label: 'Carillon', hint: 'Cinque pianeti, ognuno con l’anno doppio del precedente. Ascoltali: ciascuno è una nota.', view: 4300, key: 0.2,
     build(sim) {
       const s = spawn(sim, 'azzurra', { x: 0, y: 0, size: 1700, spin: 0.1, tint: '#ffb070', name: 'Lira' });
-      // leggeri: più pesanti, si disturberebbero fino a scontrarsi
+      // leggeri: più pesanti, si disturberebbero fino a scontrarsi. Tutti di roccia: il ghiaccio, così vicino, si consumerebbe
       [['roccioso', 70, 330], ['ghiaccio', 120, 200], ['oceanico', 220, 150], ['roccioso', 360, 120], ['gigante', 460, 60]]
-        .forEach(([k, size, density], i) => spawn(sim, k, { ...orbit(s, 320 * 2 ** (i * 2 / 3), 1.57 - i * 2.4), size, spin: .4, density }));
+        .forEach(([k, size, density], i) => spawn(sim, k, { ...orbit(s, 320 * 2 ** (i * 2 / 3), 1.57 - i * 2.4), size, spin: .4, density, mat: ROCK }));
     },
   },
   perle: {
@@ -232,6 +232,15 @@ export const SCENES = {
       spawn(sim, 'ghiaccio', { ...orbit(g, 429, 0.4), size: 16, density: 300 });
       spawn(sim, 'ghiaccio', { ...orbit(g, 660, 3.9), size: 90 });
       spawn(sim, 'roccioso', { ...approach(g.m, 370, 0, 1000, 2.4), size: 380, density: 420, name: 'Errante' });
+    },
+  },
+  chiome: {
+    label: 'Chiome', hint: 'Tre comete si tuffano verso la stella: la luce ne scioglie il ghiaccio e ne soffia via la coda.', view: 2300, key: 0.12,
+    build(sim) {
+      const s = spawn(sim, 'stella', { x: 0, y: 0, size: 1500, spin: 0.12, name: 'Berenice' });
+      spawn(sim, 'roccioso', { ...orbit(s, 640, 4.9), size: 260, spin: 0.5, density: 300 });
+      // angoli scelti perché le comete non si incontrino: distanza minima, semiasse, distanza di partenza, angolo, granelli
+      for (const [rp, a, d, w, size] of [[380, 900, 900, 2.5, 150], [420, 1000, 1300, 1.2, 220], [450, 1300, 1900, 5, 180]]) spawn(sim, 'ghiaccio', { ...approach(s.m, rp, 1 / a, d, w), size });
     },
   },
   vuoto: { label: 'Vuoto', hint: 'Spazio libero. Comincia tu.', view: 1100, key: 1, build() {} },

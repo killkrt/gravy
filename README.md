@@ -4,7 +4,7 @@ Sandbox gravitazionale 2D per browser: ogni corpo è fatto di granelli tenuti in
 
 - `npm start` avvia un server locale su http://localhost:5178
 - `npm run build` aggiorna in `index.html` la versione di script e stile (da fare prima di pubblicare, altrimenti la cache può servire file vecchi) e crea `dist/gravy.html`, un file unico apribile con un doppio clic
-- `npm test` controlla traduzioni, stabilità, conservazione del momento angolare, tagli, esplosioni, scenari e tempi
+- `npm test` controlla traduzioni, stabilità, conservazione del momento angolare, tagli, esplosioni, luce e code delle comete, scenari e tempi
 
 In italiano e in inglese: all'inizio segue la lingua del browser, poi si cambia con il pulsante nella scelta dello scenario o con il tasto L.
 
@@ -12,7 +12,7 @@ In italiano e in inglese: all'inizio segue la lingua del browser, poi si cambia 
 
 | File | Contenuto |
 | --- | --- |
-| `src/physics.js` | gravità Barnes-Hut, contatti PBD con attrito e calore, corpi come componenti connesse, azioni |
+| `src/physics.js` | gravità Barnes-Hut, contatti PBD con attrito e calore, corpi come componenti connesse, luce delle stelle (calore, ombre, ghiaccio che sublima), azioni |
 | `src/scenes.js` | tipi di massa e scenari |
 | `src/shaders.js` | radiance cascades, onde gravitazionali, granelli, lente dei buchi neri, bloom, tono |
 | `src/renderer.js` | catena di rendering WebGL 2 |

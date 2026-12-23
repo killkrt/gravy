@@ -83,6 +83,7 @@ export const EN = {
   'L’intruso': 'The intruder', 'Un buco nero vagante attraversa un sistema tranquillo.': 'A wandering black hole passes through a quiet system.',
   'Girandola': 'Pinwheel', 'Trentasei comete a spirale convergono su un mondo d’acqua.': 'Thirty-six comets spiral in on a water world.',
   'Signore degli anelli': 'Lord of the rings', 'Un pianeta errante sta per attraversare gli anelli.': 'A wandering planet is about to cross the rings.',
+  'Chiome': 'Comet tails', 'Tre comete si tuffano verso la stella: la luce ne scioglie il ghiaccio e ne soffia via la coda.': 'Three comets dive toward the star: its light melts their ice and blows it back into a tail.',
   'Vuoto': 'Void', 'Spazio libero. Comincia tu.': 'Open space. You begin.',
 };
 

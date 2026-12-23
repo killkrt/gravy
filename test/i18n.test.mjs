@@ -7,7 +7,7 @@ const src = f => read(new URL('../' + f, import.meta.url), 'utf8');
 const main = src('src/main.js'), scenes = src('src/scenes.js'), page = src('index.html').replace(/<(script|style)[\s\S]*?<\/\1>/g, '');
 const quoted = s => [...s.matchAll(/'([^']+)'/g)].map(m => m[1]), line = start => main.split(start)[1].split('.map(')[0];
 const same = new Set(['Gravy', '1×', '(L)', '1 2 3 4', 'F', 'Z', 'R', 'G, T, V', 'M', 'S', 'L', 'C',   // uguali nelle due lingue
-  'Elia', 'Nyx', 'Aurea', 'Celeste', 'Vega', 'Aglaia']);
+  'Elia', 'Nyx', 'Aurea', 'Celeste', 'Vega', 'Aglaia', 'Berenice']);
 const tools = [...line('const TOOLS = ').matchAll(/\['\w+', '([^']+)', '(\d)'\]/g)];
 const used = [
   ...[...page.matchAll(/>([^<]+)</g)].map(m => m[1].trim()), ...[...page.matchAll(/ (?:title|aria-label)="([^"]+)"/g)].map(m => m[1]),
