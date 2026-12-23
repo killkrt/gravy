@@ -2,7 +2,7 @@
 // Senza argomenti lancia ogni caso in un processo separato, poi misura i tempi da soli (così non si disturbano).
 import { spawn as proc } from 'node:child_process';
 import { availableParallelism } from 'node:os';
-import { Sim, GAS, DUST, WORLD } from '../src/physics.js';
+import { Sim, GAS, DUST, WORLD, jetLength } from '../src/physics.js';
 import { spawn, loadScene, SCENES } from '../src/scenes.js';
 import { Stroke, rings } from '../src/spray.js';
 import { rng } from '../src/physics.js';
@@ -172,6 +172,41 @@ CASES['spruzzo:annulla'] = () => {
   const S = new Stroke(s, { key: 'roccia', before }); S.dab(300, 700); for (let k = 0; k < 10; k++) { S.line(300 + 20 * k, 700, 320 + 20 * k, 700); s.step(); }
   const n1 = s.n; s.restore(shots.pop()); ok(n1 > n0 && !shots.length && s.n === n0 && x0.every((v, i) => v === s.x[i]), `annulla: un tratto intero torna indietro in un passo (${n0} -> ${n1} -> ${s.n})`);
   const b = s.bodies.find(q => q.count > 1000 && !q.star), { n } = rings(s, b, before); s.restore(shots.pop()); ok(n > 0 && s.n === n0, `annulla: toglie l’anello (${n} granelli)`);
+};
+// getti: `feed` finto, così il pasto è lo stesso in ogni prova
+const quasar = (feed = 1e6) => { const s = mk(), h = s.addHole({ x: 0, y: 0, m: 2e7 }); return { s, h, eat: () => { h.feed = feed; } }; };
+CASES['getti:pasto'] = () => {
+  const s = mk(), h = spawn(s, 'buco', { x: 0, y: 0 }); spawn(s, 'stella', { x: 500, y: 0, vy: 90 }); let on = 0, top = 0, lit = 0;
+  for (let i = 0; i < 30 * 60; i++) { s.step(); on += s.events.filter(e => e.type === 'jet').length; s.events.length = 0; if (h.jet) { top = Math.max(top, h.jet.now); lit++; } }
+  ok(on >= 1 && on <= 2 && top > .9, `getti: divorare una stella li accende (${on} volta, potenza ${top.toFixed(2)}, per ${(lit / 60).toFixed(0)} s)`);
+  const q = quasar(); q.eat(); run_(q.s, 1); ok(q.h.jet?.now > .5, 'getti: accesi mentre mangia'); run_(q.s, 14); ok(!q.h.jet, 'getti: finito il pasto si spengono del tutto');
+  const g = mk(); loadScene(g, 'galassie'); let any = false; run_(g, 12, () => (any ||= g.holes.some(b => b.jet))); ok(!any && g.holes.some(b => b.feed > 0), 'getti: la sola polvere non li accende');
+};
+CASES['getti:spinta'] = () => {
+  const { s, h, eat } = quasar(), dust = (d, a) => s.addGrain(d * Math.cos(a), d * Math.sin(a), 0, 0, 2, 6, [1, 1, 1], 0, 0, DUST);
+  for (let i = 0; i < 90; i++) { eat(); s.step(); }
+  const q = h.jet, a = q.A[(q.k - Math.floor(450 / jetLength(h.R) * 90) + 90) % 90];   // l'asse oscilla: questa è la direzione del plasma a quella distanza
+  // sull'asse da tutti e due i lati, e di traverso
+  const pts = [[450, a], [450, a + Math.PI], [450, a + Math.PI / 2]].map(q => dust(...q)), v = []; for (let i = 0; i < 20; i++) { eat(); s.step(); }
+  for (const i of pts) v.push((s.x[i] * s.vx[i] + s.y[i] * s.vy[i]) / Math.hypot(s.x[i], s.y[i]));
+  ok(v[0] > 60 && v[1] > 60 && v[2] < 0, `getti: spingono via lungo l'asse da entrambi i lati (${v[0].toFixed(0)} e ${v[1].toFixed(0)} u/s), di traverso si cade (${v[2].toFixed(0)})`);
+  ok(s.heat[pts[0]] > .3 && s.heat[pts[2]] < .05, `getti: scaldano solo ciò che investono (${s.heat[pts[0]].toFixed(2)} contro ${s.heat[pts[2]].toFixed(2)})`);
+  const far = quasar(); far.eat(); far.s.step(); const L = jetLength(far.h.R); run_(far.s, .5); const j = far.h.jet, at = x => j.P[(j.k - Math.floor(x * 90) + 90) % 90];
+  ok(at(.1) > .3 && at(.8) === 0, `getti: il fronte avanza, dopo mezzo secondo non è ancora in fondo (lunghezza ${L.toFixed(0)})`);
+};
+CASES['getti:ombra'] = () => {
+  const { s, h, eat } = quasar(); eat(); s.step(); const a = h.jet.axis, C = Math.cos(a), S = Math.sin(a);
+  for (let i = 0; i < 90; i++) { eat(); s.step(); }
+  const p = spawn(s, 'oceanico', { x: 420 * C, y: 420 * S, size: 900 }), n0 = s.n, back = s.addGrain(600 * C, 600 * S, 0, 0, 2, 6, [1, 1, 1], 0, 0, DUST);
+  const heat = k => { const g = grains(s, p).filter(i => k * ((s.x[i] - p.x) * C + (s.y[i] - p.y) * S) > p.R * .7); return g.reduce((q, i) => q + s.heat[i], 0) / g.length; };
+  for (let i = 0; i < 30; i++) { eat(); s.step(); }
+  ok(heat(-1) > heat(1) * 3 && heat(-1) > .05, `getti: bruciano la faccia esposta, non quella dietro (${heat(-1).toFixed(3)} contro ${heat(1).toFixed(3)})`);
+  ok(s.heat[back] < .05 && p.count > .97 * n0, `getti: dietro il pianeta si è al riparo, e il pianeta regge (${p.count} granelli su ${n0})`);
+  ok(Math.min(...h.jet.wall) < 420, `getti: il disegno si ferma sull'ostacolo (${Math.min(...h.jet.wall).toFixed(0)})`);
+};
+CASES['getti:annulla'] = () => {
+  const { s, h, eat } = quasar(); eat(); run_(s, 1); const shot = s.save(), P = h.jet.P.slice(), now = h.jet.now; run_(s, 14); s.restore(shot);
+  const j = s.holes[0].jet; ok(j && j.now === now && P.every((v, i) => v === j.P[i]), 'getti: annullando tornano com’erano');
 };
 CASES.genesi = () => { const s = mk(); loadScene(s, 'genesi'); run_(s, 25); const n = s.bodies.filter(b => b.count > 100 && !b.star).length; ok(n >= 4, `genesi: ${n} pianeti nati in 25 s`); };
 for (const key of Object.keys(SCENES)) CASES['scena:' + key] = () => {

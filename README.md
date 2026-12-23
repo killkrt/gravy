@@ -4,9 +4,13 @@ Sandbox gravitazionale 2D per browser: ogni corpo è fatto di granelli tenuti in
 
 - `npm start` avvia un server locale su http://localhost:5178
 - `npm run build` aggiorna in `index.html` la versione di script e stile (da fare prima di pubblicare, altrimenti la cache può servire file vecchi) e crea `dist/gravy.html`, un file unico apribile con un doppio clic
-- `npm test` controlla traduzioni, partitura IDM, stabilità, conservazione del momento angolare, tagli, esplosioni, luce e code delle comete, granelli spruzzati e anelli, scenari e tempi
+- `npm test` controlla traduzioni, partitura IDM, stabilità, conservazione del momento angolare, tagli, esplosioni, luce e code delle comete, getti dei buchi neri, granelli spruzzati e anelli, scenari e tempi
 
 In italiano e in inglese: all'inizio segue la lingua del browser, poi si cambia con il pulsante nella scelta dello scenario o con il tasto L.
+
+## Getti dei buchi neri
+
+Un buco nero che divora in fretta diventa un quasar: spara due fasci di plasma opposti, tanto più forti quanto più mangia. Si vede in Orizzonte e in Supernova, o lanciandogli contro una stella. I fasci spingono e scaldano la faccia esposta di ciò che incontrano, chi sta dietro un pianeta è al riparo, e illuminano la scena. Quando il pasto finisce si staccano e si spengono. La polvere degli anelli, da sola, pesa troppo poco per accenderli.
 
 ## Modalità IDM
 
@@ -31,6 +35,7 @@ Il pulsante con le barre, o il tasto I, sostituisce sottofondo ed effetti con un
 | urti violenti fra granelli, frammenti che cadono | sassi: manciate di granelli duri, più gravi quanto più grosso è l'urto. Se continuano ci si abitua: si scuriscono e si fondono in un fruscio di ghiaia lontana, poi una pausa li riporta in primo piano |
 | scontri fra corpi grandi | uno squarcio, con macerie che ricadono |
 | materia inghiottita | toni che sprofondano |
+| getti dei buchi neri | la gola tenuta aperta: granelli tanto più fitti e acuti quanto più il pasto è abbondante |
 | esplosioni e fusioni | uno squarcio copre tutto; le frasi tacciono e una marea le riporta |
 | velocità del tempo | tempo del brano, da 16 a 132 battiti al minuto; in pausa tace |
 
@@ -38,10 +43,10 @@ Il pulsante con le barre, o il tasto I, sostituisce sottofondo ed effetti con un
 
 | File | Contenuto |
 | --- | --- |
-| `src/physics.js` | gravità Barnes-Hut, contatti PBD con attrito e calore, corpi come componenti connesse, luce delle stelle (calore, ombre, ghiaccio che sublima), azioni |
+| `src/physics.js` | gravità Barnes-Hut, contatti PBD con attrito e calore, corpi come componenti connesse, luce delle stelle (calore, ombre, ghiaccio che sublima), getti dei buchi neri, azioni |
 | `src/scenes.js` | tipi di massa e scenari |
 | `src/spray.js` | polvere, roccia e ghiaccio messi a mano: tratto dello strumento Spruzza e anelli dell'ispettore |
-| `src/shaders.js` | radiance cascades, onde gravitazionali, granelli, lente dei buchi neri, bloom, tono |
+| `src/shaders.js` | radiance cascades, onde gravitazionali, granelli, getti e lente dei buchi neri, bloom, tono |
 | `src/renderer.js` | catena di rendering WebGL 2 |
 | `src/ripple.js` | onde gravitazionali nel sottofondo: intonazione piegata e basso frattale, guidati dal campo in vista |
 | `src/ambience.js` | sottofondo generativo: bordone, vento e una voce per ciascun corpo grande, modulata dalla sua orbita |

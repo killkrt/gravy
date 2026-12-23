@@ -2,6 +2,7 @@
 //  - gravità: quadtree Barnes-Hut, valutato una volta per foglia con sviluppo al primo ordine
 //  - contatti: Position Based Dynamics a sottopassi, con attrito e rotazione dei granelli
 //  - corpi: componenti connesse del grafo dei contatti, con identità stabile nel tempo
+//  - getti: un buco nero che divora in fretta spara due fasci di plasma, che spingono e scaldano ciò che incontrano
 //  - luce: le stelle scaldano le facce esposte; il ghiaccio sublima in vapore, che la luce spinge via (code delle comete)
 
 export const WORLD = 6400;            // semilato del dominio simulato
@@ -30,6 +31,15 @@ const SNOW = 4;                       // sotto questo flusso il ghiaccio non sub
 const PUFF = 0.01;                    // frazione di massa che un granello perde a ogni sbuffo
 const PUSH = 14;                      // spinta della luce sul vapore, per radice del flusso
 const GAS_MAX = 1500;
+
+// Getti: li accende la massa inghiottita al secondo. Un pasto vero ne dà fra 4e4 e 6e6, la polvere degli anelli meno di 2e3.
+export const JET_N = 90, JET_BINS = 12;   // passi di storia lungo un getto, e settori della sua larghezza in cui si cerca il primo ostacolo
+const MEAL = 1.5;                     // secondi su cui si misura il pasto
+const JET_LO = 1.2e4, JET_HI = 2.5e5; // massa al secondo: sotto la prima niente getto, dalla seconda in su è al massimo
+const JET_SHADE = 60;                 // granelli che servono a un corpo per fare ombra: i frammenti sono solo spazzati via
+const JET_PUSH = 900;                 // accelerazione alla base del getto
+export const jetLength = R => clamp(24 * R, 500, 1600);
+export const jetWidth = (R, d) => 0.45 * R + 0.07 * d;   // semilarghezza a distanza d
 
 const STATE = ['x', 'y', 'px', 'py', 'vx', 'vy', 'w', 'r', 'm', 'heat', 'base', 'cr', 'cg', 'cb', 'mat', 'nc', 'body', 'lit', 'lx', 'ly'];
 
@@ -68,6 +78,7 @@ export class Sim {
     this.cr = f32(); this.cg = f32(); this.cb = f32();
     this.lit = f32(); this.lx = f32(); this.ly = f32();   // luce ricevuta: flusso, e flusso con la direzione
     this.depth = new Float32Array(RAYS);
+    this.wall = new Float32Array(2 * JET_BINS); this.jc = new Float64Array(JET_N); this.js = new Float64Array(JET_N);
     this.mat = new Uint8Array(max);
     this.nc = new Uint8Array(max);          // contatti nell'ultimo sottopasso
     this.dead = new Uint8Array(max);
@@ -166,7 +177,7 @@ export class Sim {
 
   addHole({ x, y, vx = 0, vy = 0, m, name }) {
     const h = this.newBody(name);
-    Object.assign(h, { hole: true, x, y, px: x, py: y, vx, vy, ax: 0, ay: 0, m, R: holeRadius(m), count: 0, heat: 0 });
+    Object.assign(h, { hole: true, x, y, px: x, py: y, vx, vy, ax: 0, ay: 0, m, R: holeRadius(m), count: 0, heat: 0, feed: 0, jet: null });
     this.holes.push(h);
     return h;
   }
@@ -407,7 +418,7 @@ export class Sim {
       if (v2 > V_MAX * V_MAX) { const k = V_MAX / Math.sqrt(v2); vx[i] *= k; vy[i] *= k; }
       if (!(Math.abs(x[i]) < WORLD && Math.abs(y[i]) < WORLD)) { dead[i] = 1; killed++; if (mat[i] !== GAS) this.lost++; }
     }
-    if (holes.length) killed += this._accrete(dt);
+    if (holes.length) { killed += this._accrete(dt); this._jets(dt); }
     this.gas = gas; this._sublime(dt);
 
     const slow = this.steps % 6 === 0;
@@ -509,6 +520,7 @@ export class Sim {
         heat[i] += (1.35 * t - heat[i]) * Math.min(1, 1.4 * t * dt);
       }
       if (eaten) {
+        h.feed += M - h.m;
         h.x = cx / M; h.y = cy / M; h.vx = ux / M; h.vy = uy / M; h.m = M; h.R = holeRadius(M);
         this.events.push({ type: 'accrete', x: h.x, y: h.y, R: h.R, n: eaten });
       }
@@ -519,12 +531,69 @@ export class Sim {
       const [K, D] = A.m >= B.m ? [A, B] : [B, A], M = K.m + D.m;
       for (const f of ['x', 'y', 'vx', 'vy']) K[f] = (K[f] * K.m + D[f] * D.m) / M;
       const lostMass = 0.05 * D.m;          // irradiata in onde gravitazionali
-      K.m = M - lostMass; K.R = holeRadius(K.m); D.alive = false;
+      K.feed += D.feed; K.m = M - lostMass; K.R = holeRadius(K.m); D.alive = false;
       holes.splice(holes.indexOf(D), 1);
       this.events.push({ type: 'merge', x: K.x, y: K.y, R: K.R });
       a = -1; break;
     }
     return killed;
+  }
+
+  // Il plasma impiega JET_N passi a percorrere il getto: a distanza d si trova ciò che il buco nero ha emesso d / velocità fa,
+  // con la potenza e la direzione di allora. Così il getto si allunga, si stacca quando il pasto finisce e si piega se l'asse oscilla.
+  // Riparano solo i corpi abbastanza grandi: la loro faccia esposta prende tutta la spinta e ciò che sta dietro è in ombra. Frammenti, granelli sciolti e polvere
+  // sono investiti ma non fanno ombra.
+  _jets(dt) {
+    const { n, x, y, vx, vy, r, heat, mat, body, bodies, dead, wall, jc, js } = this;
+    for (const h of this.holes) {
+      h.feed *= Math.exp(-dt / MEAL);
+      const want = clamp(Math.log(h.feed / MEAL / JET_LO + 1e-9) / Math.log(JET_HI / JET_LO), 0, 1), L = jetLength(h.R);
+      let j = h.jet;
+      if (!j) {
+        if (want < 0.2) continue;
+        const a = this._axis(h);
+        j = h.jet = { on: false, axis: a, age: 0, now: 0, k: 0, P: new Float32Array(JET_N), A: new Float32Array(JET_N).fill(a), wall: new Float32Array(2 * JET_BINS).fill(L) };
+      }
+      if (!j.on && want >= 0.2) { j.on = true; if (j.now < 0.1) this.events.push({ type: 'jet', x: h.x, y: h.y, vx: h.vx, vy: h.vy, R: h.R, axis: j.axis, power: want }); }
+      else if (want <= 0) j.on = false;       // due soglie diverse: con pochi granelli alla volta non sfarfalla
+      const aim = j.on ? Math.max(0.25, want) : 0;
+      j.now += (aim - j.now) * Math.min(1, dt * (aim > j.now ? 6 : 1.5)); if (!j.on && j.now < 0.01) j.now = 0;
+      j.age += dt; j.k = (j.k + 1) % JET_N; j.P[j.k] = j.now;
+      j.A[j.k] = j.axis + 0.13 * Math.sin(j.age * 0.9) + 0.05 * Math.sin(j.age * 2.3);
+      if (!j.now && !j.P.some(p => p > 0)) { h.jet = null; continue; }
+
+      for (let i = 0; i < JET_N; i++) { jc[i] = Math.cos(j.A[i]); js[i] = Math.sin(j.A[i]); }
+      const speed = L / (JET_N * dt), near = 1.5 * h.R; wall.fill(L);
+      for (let pass = 0; pass < 2; pass++) for (let i = 0; i < n; i++) {
+        if (dead[i] || (!pass && (body[i] < 0 || bodies[body[i]].count < JET_SHADE))) continue;
+        const dx = x[i] - h.x, dy = y[i] - h.y, d2 = dx * dx + dy * dy;
+        if (d2 >= L * L || d2 < near * near) continue;
+        const d = Math.sqrt(d2), k = (j.k - ((d / L * JET_N) | 0) + JET_N) % JET_N, p = j.P[k];
+        if (p < 0.01) continue;
+        const along = dx * jc[k] + dy * js[k], side = along > 0 ? 0 : JET_BINS, W = jetWidth(h.R, d), q = (dy * jc[k] - dx * js[k]) * (side ? -1 : 1) / W, half = r[i] / W;
+        if (Math.abs(along) < d * 0.5 || Math.abs(q) > 1 + half) continue;
+        const b0 = Math.max(0, ((q - half) * .5 + .5) * JET_BINS | 0), b1 = Math.min(JET_BINS - 1, ((q + half) * .5 + .5) * JET_BINS | 0);
+        if (!pass) { if (d > 3 * h.R) for (let b = b0; b <= b1; b++) if (d < wall[side + b]) wall[side + b] = d; continue; }
+        let open = false; for (let b = b0; b <= b1; b++) if (d <= wall[side + b] + r[i] * 1.5) open = true;
+        if (!open || Math.abs(q) >= 1) continue;
+        // vicino all'orizzonte la spinta è debole: il disco di accrescimento continua ad alimentarsi
+        const u = clamp((d / h.R - 1.5) / 3.5, 0, 1), f = p * (1 - q * q), ux = dx / d, uy = dy / d;
+        const left = clamp(1 - ((vx[i] - h.vx) * ux + (vy[i] - h.vy) * uy) / speed, 0, 1);
+        const dv = JET_PUSH * f * u * u * jetWidth(h.R, 0) / W * Math.sqrt(1 - d / L) * left * dt * (mat[i] === DUST || mat[i] === GAS ? 2 : 1);
+        vx[i] += ux * dv; vy[i] += uy * dv;
+        if (mat[i] !== GAS && heat[i] < 1.4 * f) heat[i] += (1.4 * f - heat[i]) * Math.min(1, 3 * f * dt);
+      }
+      for (let b = 0; b < 2 * JET_BINS; b++) j.wall[b] += (wall[b] - j.wall[b]) * 0.3;   // solo per il disegno, senza scatti
+    }
+  }
+  // asse perpendicolare alla direzione da cui arriva la materia: il getto non soffia via il proprio pasto
+  _axis(h) {
+    let X = 0, Y = 0;
+    for (let i = 0; i < this.n; i++) {
+      const dx = this.x[i] - h.x, dy = this.y[i] - h.y, d2 = dx * dx + dy * dy;
+      if (d2 > (4 * h.R) ** 2 && d2 < (24 * h.R) ** 2) { const k = this.m[i] / d2; X += dx * k; Y += dy * k; }
+    }
+    return X || Y ? Math.atan2(Y, X) + Math.PI / 2 : this.random() * Math.PI * 2;
   }
 
   _shocks(dt) {
@@ -719,7 +788,7 @@ export class Sim {
   save() {
     const n = this.n, a = {};
     for (const k of STATE) a[k] = this[k].slice(0, n);
-    const copy = b => ({ ...b, trail: b.trail.slice() });
+    const copy = b => ({ ...b, trail: b.trail.slice(), ...(b.jet && { jet: { ...b.jet, P: b.jet.P.slice(), A: b.jet.A.slice(), wall: b.jet.wall.slice() } }) });
     return { n, a, bodies: this.bodies.map(copy), holes: this.holes.map(copy), shocks: this.shocks.map(q => ({ ...q })), plan: this.plan.map(q => ({ ...q })), time: this.time };
   }
   restore(s) {

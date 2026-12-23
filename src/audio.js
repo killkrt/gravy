@@ -6,7 +6,7 @@
 // I browser permettono l'audio solo dopo un gesto: il contesto nasce alla prima chiamata di unlock().
 import { clamp } from './physics.js';
 import { Ambience } from './ambience.js';
-import { Idm } from './idm.js';
+import { Idm, jetSound } from './idm.js';
 
 const VOICES = 22;                      // oltre questo numero i suoni minori si saltano
 const SCALE = [0, 3, 5, 7, 10];         // pentatonica minore: le voci da synth restano intonate fra loro
@@ -78,6 +78,9 @@ export class Sound {
     // rotolio continuo degli urti
     this.rumble = gain(0); this.cut = filt('lowpass', 300);
     const src = c.createBufferSource(); src.buffer = this.gravel; src.loop = true; src.connect(this.cut).connect(this.rumble).connect(this.bus); src.start();
+    // soffio continuo dei getti: rumore turbolento in una banda stretta, che si apre con la potenza
+    this.jet = gain(0); this.jetCut = filt('bandpass', 300, 1.1); this.jetPan = c.createStereoPanner();
+    const fire = c.createBufferSource(); fire.buffer = this.fire; fire.loop = true; fire.connect(this.jetCut).connect(this.jet).connect(this.jetPan).connect(this.bus); this.jetPan.connect(this.send); fire.start();
     this.amb = new Ambience(c, this.out); this._mix();
   }
 
@@ -189,6 +192,11 @@ export class Sound {
       const v = this._voice(e.x, e.y, 1.6), b = t + .72;
       this._synth(v, t, { f: [44, 62, 260], dur: .8, vol: .45, atk: .6, ratio: 2, index: .6, fold: .45, cut: [300, 1000], q: 4 });
       this._boom(v, b, 1.7, 1, 3.6);
+    } else if (e.type === 'jet') {
+      // l'accensione: una spinta grave che sale, poi il soffio
+      const v = this._voice(e.x, e.y, 1.2), f = note(clamp(80 * (40 / e.R) ** .4, 50, 130));
+      this._synth(v, t, { f: [f * .5, f, f * 2], dur: 1.4, vol: .32 + .16 * e.power, atk: .12, type: 'sawtooth', fold: .3, cut: [180, 900], q: 5, ratio: .5, index: .4 });
+      this._breath(v, t, { dur: 1.8, vol: .3, atk: .1, cut: [1500, 220], q: 2 });
     } else if (e.type === 'accrete') {
       // bolla: la nota sale e ricade
       this.eaten += e.n;
@@ -244,6 +252,8 @@ export class Sound {
     if (!this.ready) return;
     if (this.music && world) this.idm ? this.beat.frame(world, dt, (x, y) => this._place(x, y)) : this.amb.frame(view, world, dt);
     this.energy *= Math.exp(-dt * 6);
+    const j = !this.idm && world?.flow > 0 ? jetSound(world, (x, y) => this._place(x, y)) : { level: 0, pan: 0 }, now = this.ctx.currentTime;
+    this.jet.gain.setTargetAtTime(.5 * j.level, now, .12); this.jetCut.frequency.setTargetAtTime(220 + 420 * j.level, now, .2); if (j.level) this.jetPan.pan.setTargetAtTime(j.pan, now, .1);
     const a = this._activity() * (1 - Math.exp(-this.energy * .03)), t = this.ctx.currentTime;
     this.rumble.gain.setTargetAtTime(.1 * a, t, .09); this.cut.frequency.setTargetAtTime(260 + 500 * a, t, .15);
   }

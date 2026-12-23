@@ -190,6 +190,40 @@ void main(){
   o = vec4((vB.rgb*blade*(.25+1.3*n)+cool*veil*.55)*vB.a, 0.);
 }`;
 
+// --- getti dei buchi neri: un riquadro attorno al buco nero. uPath: angolo e potenza del plasma lungo il getto, dalla base alla punta;
+// uWall: distanza del primo ostacolo in ognuno dei 12 settori della larghezza, prima di un lato e poi dell'altro
+export const JET_VS = HEAD + `
+uniform vec2 uCam, uScale; uniform vec4 uHole; out vec2 vP;
+void main(){ vec2 q = vec2(gl_VertexID&1, gl_VertexID>>1)*2.-1.; vP = q*uHole.w; gl_Position = vec4((uHole.xy+vP-uCam)*uScale,0.,1.); }`;
+export const JET_FS = HEAD + NOISE + `
+in vec2 vP; uniform vec4 uHole; uniform vec2 uPath[16]; uniform vec4 uWall[6]; uniform float uTime, uSpeed, uWorld, uVeil; out vec4 o;
+float wall(int i){ return uWall[i>>2][i&3]; }
+void main(){
+  float R = uHole.z, L = uHole.w, d = length(vP), x = d/L; if(x>=1.) discard;
+  vec2 w = abs(uHole.xy+vP); if(max(w.x,w.y)>uWorld) discard;
+  float f = x*15.; int k = min(int(f), 14); vec2 a = mix(uPath[k], uPath[k+1], f-float(k));
+  if(a.y<.004) discard;
+  vec2 ax = vec2(cos(a.x), sin(a.x)); float s = dot(vP,ax)>0. ? 1. : -1.;
+  // la lente del buco nero sposta a distanza r ciò che sta a distanza d: la larghezza ne tiene conto, così il getto sembra partire dal suo bordo
+  float r = .5*(d+sqrt(d*d+17.64*R*R)), W = (.45*R+.07*r)*d/r+1e-3;
+  float q = (vP.y*ax.x-vP.x*ax.y)*s/W; if(abs(q)>1.15 || abs(dot(vP,ax))<d*.5) discard;
+  // ombra degli ostacoli, sfumata fra un settore e l'altro
+  float b = clamp((q*.5+.5)*12.-.5, 0., 11.); int i = int(b), base = s>0. ? 0 : 12;
+  // si mescolano le ombre, non le distanze: fra un settore libero e uno chiuso la distanza farebbe una lunga scheggia
+  vec2 hit = vec2(wall(base+i), wall(base+min(i+1,11))), burn = exp(-max(vec2(0.),hit-d)/(6.+.1*W))*step(hit, vec2(L*.995)), open = 1.-smoothstep(hit-2., hit+7., vec2(d));
+  float edge = smoothstep(0., 1., b-float(i)), lit = mix(open.x, open.y, edge);
+  float run = d-uTime*uSpeed, seed = s*17.+uHole.w*.01;                 // le trame viaggiano con il plasma
+  float n = fbm(vec2(run/(R*2.2), q*2.2+seed)), fine = vnoise(vec2(run/(R*.55), q*6.+seed));
+  float knot = pow(vnoise(vec2(run/(R*3.2), seed)), 3.)*2.6;             // nodi più densi, a intervalli irregolari
+  float q2 = q*q, core = exp(-q2*38.)*(.55+knot), sheath = exp(-q2*4.5)*(.25+1.1*n*n+.25*fine), rim = exp(-pow((abs(q)-.72-.18*(n-.5))*7.,2.))*n*.5;
+  float fade = pow(1.-x, 1.4)*(1.-smoothstep(.9,1.15,abs(q)));
+  vec3 c = vec3(.78,.90,1.)*core*3.2/(1.+2.5*x) + mix(vec3(.20,.42,1.), vec3(.62,.22,.72), smoothstep(.1,.9,x+.35*n))*sheath*.85 + vec3(.25,.55,1.)*rim;
+  c += vec3(1.,.62,.36)*mix(burn.x*open.x, burn.y*open.y, edge)/max(lit,.05)*exp(-q2*2.)*2.2;   // dove colpisce, brucia
+  float p = a.y*fade*lit; o = vec4(c*p, 0.);
+  // nella mappa della luce serve una densità minima, non nulla, o il getto non illuminerebbe ciò che ha attorno
+  if(uVeil>0.) o = vec4(c*p*uVeil, .002);
+}`;
+
 export const SPARK_VS = HEAD + `
 layout(location=0) in vec4 aA;  // p0, v
 layout(location=1) in vec4 aB;  // nascita, durata, taglia, calore

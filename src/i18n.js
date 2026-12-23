@@ -68,7 +68,7 @@ export const EN = {
 
   // corpi
   'Asteroide': 'Asteroid', 'Cometa': 'Comet', 'Roccioso': 'Rocky', 'Oceanico': 'Ocean', 'Gigante': 'Giant',
-  'Stella': 'Star', 'Stella azzurra': 'Blue star', 'Buco nero': 'Black hole',
+  'Stella': 'Star', 'Stella azzurra': 'Blue star', 'Buco nero': 'Black hole', 'Quasar': 'Quasar',
   'Brace stellare': 'Stellar ember', 'Pianeta': 'Planet', 'Luna': 'Moon',
   'Alba': 'Dawn', 'Resto di Vega': 'Vega remnant', 'Erebo': 'Erebus', 'Notte': 'Night',
   'Talia': 'Thalia', 'Eufrosine': 'Euphrosyne', 'Lira': 'Lyra', 'Giove': 'Jupiter', 'Saturno': 'Saturn',

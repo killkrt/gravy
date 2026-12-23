@@ -171,7 +171,7 @@ function undo() {
 
 // ------------------------------------------------------------------ ispettore
 function kindOf(b) {
-  if (b.hole) return 'Buco nero';
+  if (b.hole) return b.jet?.on ? 'Quasar' : 'Buco nero';
   if (b.star > b.count / 2) return b.count > 300 ? 'Stella' : 'Brace stellare';
   if (b.ice > b.count / 2 && b.count <= TYPES.ghiaccio.max) return 'Cometa';
   return b.count > 900 ? 'Gigante' : b.count > 220 ? 'Pianeta' : b.count > 70 ? 'Luna' : 'Asteroide';

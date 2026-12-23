@@ -17,13 +17,20 @@ const GRAINS = 170;                     // granelli al secondo: oltre, tutte le 
 const SETTLE = 135;                     // velocità sotto cui un urto fra granelli è solo assestamento
 const LONGEST = 24;                     // secondi: al rallentatore accordi e basso non durano di più
 
+// quanto e da che lato soffiano i getti in scena, da 0 a 1
+export function jetSound(world, place) {
+  let level = 0, side = 0, sum = 0;
+  for (const h of world.holes) if (h.jet) { const p = place(h.x, h.y), v = h.jet.now * p.gain; level = Math.max(level, v); side += v * p.pan; sum += v; }
+  return { level: Math.min(1, level), pan: sum ? side / sum : 0 };
+}
+
 export class Idm {
   constructor(ctx, out, random = Math.random) {
     const c = this.ctx = ctx, sr = c.sampleRate, R = random; this.random = random;
     const gain = v => { const g = c.createGain(); g.gain.value = v; return g; };
     const filt = (type, f, q = .5) => this._filter(type, f, q);
     const shape = f => { const w = c.createWaveShaper(); w.curve = Float32Array.from({ length: 2049 }, (_, i) => f(i / 1024 - 1)); return w; };
-    this.score = new Score(random); this.grains = new Grains(c, random); this.at = 0; this.beat = .227; this.going = false; this.stone = 0; this.chip = 0; this.swarm = 0;
+    this.score = new Score(random); this.grains = new Grains(c, random); this.at = 0; this.beat = .227; this.going = false; this.stone = 0; this.chip = 0; this.swarm = 0; this.jet = 0; this.plasma = null;
 
     // uscita: nastro (due ritardi che le onde allungano e accorciano), coperchio sugli acuti, compressore, volume
     this.gain = gain(0); this.mix = gain(1); this.lid = filt('lowpass', 1500);
@@ -92,6 +99,9 @@ export class Idm {
       for (const h of S.next()) this[`_${h.k}`](h, this.at + beat * h.at, beat);
     }
     this.scree ??= this.grains.add({ dst: this.gravel, from: t, atk: .5, hold: Infinity, rel: 1, vol: .7, tone: () => pitch((this.random() * 7) | 0), ask: () => ({ density: 3 + 26 * this.rustle, size: .11, pos: this.random(), spray: 1, wobble: 350, bend: 0, back: this.random() < .5, level: this.rustle, stuff: () => 'rock' }) });
+    const jet = jetSound(world, place); this.jet += (jet.level - this.jet) * (1 - Math.exp(-dt / .15));
+    // getti: la gola del buco nero tenuta aperta, granelli fitti che salgono di densità e di nota con la potenza
+    this.plasma ??= this.grains.add({ dst: this.throat, from: t, atk: .3, hold: Infinity, rel: 1, vol: .42, tone: () => pitch([2, 5, 7][(this.random() * 3) | 0]), ask: () => ({ density: 2 + 34 * this.jet, size: .09, pos: this.random(), spray: .5, wobble: 40 + 60 * this.jet, bend: 200 * this.jet, back: false, level: this.jet, stuff: () => 'hole' }) });
     this.sub.run(!!S.sun); this._follow(dt * world.flow, dt, place, to); this._sow(t);
   }
 
@@ -185,6 +195,10 @@ export class Idm {
       if (e.s < SETTLE) return;
       S.spark(e.s, pan, gain); this.swarm++; if (t < this.chip) return; const v = .5 + .5 * clamp((e.s - SETTLE) / 150, 0, 1), near = S.knock(v); this.chip = t + .04 + .06 * this.random() + .25 * (1 - near);
       this._stones(t, pan, 1.05 * v * gain, 1, near);
+    } else if (e.type === 'jet') {
+      this._puff(t, pan, 'hole', { d: 2, dur: 2.2, vol: .6 * gain * (.6 + .4 * e.power), atk: .3, slide: 17, density: 44, spray: .5, wobble: 40 });
+      this._puff(t + .1, pan, 'rock', { d: 14, dur: 1.4, vol: .3 * gain, atk: .1, size: .05, slide: 9, spray: 1, wobble: 160 });
+      this.sub.hit(t, { from: 34, to: 52, glide: 1, v: .4 * gain, dur: 1.6, atk: .1, soft: true });
     } else if (e.type === 'accrete') S.accrete(e.n, pan);
     else if (e.type === 'explosion') {
       const size = clamp(e.R / 110, .25, 1.8), k = size * Math.sqrt(e.power); this._burst(t, pan, Math.min(1, .55 + .4 * k) * gain, 1.3 + 1.9 * k, size);

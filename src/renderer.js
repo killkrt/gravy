@@ -1,5 +1,5 @@
 import * as S from './shaders.js';
-import { WORLD, STAR, DUST, GAS, DT } from './physics.js';
+import { WORLD, STAR, DUST, GAS, DT, JET_N, jetLength } from './physics.js';
 
 const WAVE_DX = 10, WAVE_N = Math.round(2 * WORLD / WAVE_DX), WAVE_C = 270, RC_LEVELS = 5, RC_PX = 3, SPARKS = 8192, BLOOM = 7;
 const EAR_W = 8, EAR_H = 5;       // punti in cui si ascoltano le onde
@@ -14,7 +14,7 @@ export class Renderer {
     const P = (v, f) => this.program(v, f);
     this.p = {
       scene: P(S.SCENE_VS, S.SCENE_FS), grain: P(S.GRAIN_VS_MAIN, S.GRAIN_FS), rc: P(S.FULL_VS, S.RC_FS), gather: P(S.FULL_VS, S.GATHER_FS),
-      wave: P(S.FULL_VS, S.WAVE_FS), src: P(S.QUAD_VS, S.SRC_FS), fx: P(S.QUAD_VS, S.FX_FS), spark: P(S.SPARK_VS, S.SPARK_FS),
+      wave: P(S.FULL_VS, S.WAVE_FS), src: P(S.QUAD_VS, S.SRC_FS), fx: P(S.QUAD_VS, S.FX_FS), spark: P(S.SPARK_VS, S.SPARK_FS), jet: P(S.JET_VS, S.JET_FS),
       nebula: P(S.FULL_VS, S.NEBULA_FS), bg: P(S.FULL_VS, S.BG_FS), down: P(S.FULL_VS, S.DOWN_FS), up: P(S.FULL_VS, S.UP_FS), mass: P(S.MASS_VS, S.MASS_FS), ear: P(S.FULL_VS, S.EAR_FS), zero: P(S.FULL_VS, S.ZERO_FS), final: P(S.FULL_VS, S.FINAL_FS),
     };
     this.empty = gl.createVertexArray();
@@ -137,11 +137,36 @@ export class Renderer {
       this.flashes.push({ x: e.x, y: e.y, vx: 0, vy: 0, t, life: 2, r: e.R * 6, c: [.7, .85, 1], i: 40 });
       this.rings.push({ x: e.x, y: e.y, vx: 0, vy: 0, t, life: 2.4, v: 620, max: 1500, c: [.65, .85, 1], i: 6 });
       this.impulses.push({ x: e.x, y: e.y, r: e.R * 3 + 60, a: 26 });
+    } else if (e.type === 'jet') {
+      // l'accensione: un lampo e due spruzzi lungo l'asse
+      for (let i = 0; i < 260; i++) this.jetSpark(t, e, e.axis + (i & 1 ? Math.PI : 0), jetLength(e.R) * (.3 + 1.1 * R()), .9, 1.5);
+      this.flashes.push({ x: e.x, y: e.y, vx: e.vx, vy: e.vy, t, life: .8, r: e.R * 3.4, c: [.45, .68, 1], i: 2 + 3 * e.power });
+      this.impulses.push({ x: e.x, y: e.y, r: e.R * 2 + 40, a: 5 * e.power });
     } else if (e.type === 'slice') {
       const n = 220;
       for (let i = 0; i < n; i++) { const u = R(), a = Math.atan2(e.y1 - e.y0, e.x1 - e.x0) + (R() < .5 ? 0 : Math.PI) + (R() - .5) * .9, s = 60 + 420 * R() * R(); this.spark(t, e.x0 + (e.x1 - e.x0) * u, e.y0 + (e.y1 - e.y0) * u, e.vx + Math.cos(a) * s, e.vy + Math.sin(a) * s, .9 * (.4 + R()), 1.1, 1.6); }
       for (let i = 0; i <= 8; i++) this.flashes.push({ x: e.x0 + (e.x1 - e.x0) * i / 8, y: e.y0 + (e.y1 - e.y0) * i / 8, vx: e.vx, vy: e.vy, t, life: .5, r: e.R * .35 + 12, c: [1, .85, .7], i: 7 });
       this.impulses.push({ x: (e.x0 + e.x1) / 2, y: (e.y0 + e.y1) / 2, r: e.R + 40, a: 2.2 });
+    }
+  }
+
+  jetSpark(t, h, a, v, life, heat) {
+    const R = Math.random; a += (R() - .5) * .16;
+    const c = Math.cos(a), s = Math.sin(a), r = h.R * (1.2 + R());
+    this.spark(t, h.x + c * r, h.y + s * r, h.vx + c * v, h.vy + s * v, life * (.4 + .8 * R()), .7 + .6 * R(), heat * (.7 + .5 * R()));
+  }
+  // getti: `to` è la destinazione già scelta; veil > 0 quando si disegna la mappa che fa da ingresso alla luce
+  jets(list, C, scale, time, veil) {
+    const gl = this.gl;
+    for (const { h, x, y, back } of list) {
+      const j = h.jet, L = jetLength(h.R), path = new Float32Array(32);
+      for (let i = 0; i < 16; i++) {
+        // la storia è a passi interi: fra due passi si interpola, così il plasma scorre liscio
+        const age = Math.min(JET_N - 2, i / 15 * JET_N + back), k = Math.floor(age), f = age - k, a = (j.k - k + JET_N) % JET_N, b = (a - 1 + JET_N) % JET_N;
+        path[i * 2] = j.A[a] + (j.A[b] - j.A[a]) * f; path[i * 2 + 1] = j.P[a] + (j.P[b] - j.P[a]) * f;
+      }
+      this.use(this.p.jet, { uCam: C, uScale: scale, uHole: [x, y, h.R, L], uPath: path, uWall: j.wall, uTime: time, uSpeed: L / (JET_N * DT), uWorld: WORLD, uVeil: veil });
+      gl.bindVertexArray(this.empty); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     }
   }
 
@@ -163,6 +188,9 @@ export class Renderer {
     if (this.sparkDirty) { this.upload(this.sparks, SPARKS); this.sparkDirty = false; }
     const holes = sim.holes.map(h => [h.px + (h.x - h.px) * alpha, h.py + (h.y - h.py) * alpha, h.R, h]);
 
+    const jets = holes.filter(h => h[3].jet).map(h => ({ h: h[3], x: h[0], y: h[1], back: 1 - alpha }));
+    for (const { h } of jets) for (let i = 0; i < Math.min(steps, 3); i++) if (h.jet.now > .1 && Math.random() < h.jet.now) this.jetSpark(time, h, h.jet.A[h.jet.k] + (Math.random() < .5 ? Math.PI : 0), jetLength(h.R) * (.5 + .7 * Math.random()), .5, 1.2);
+
     this.waves(sim, steps); this.listen(C, view);
 
     // 1. emissione e densità
@@ -179,6 +207,7 @@ export class Renderer {
     const nf = k;
     for (const f of this.rings) { const a = Math.max(0, time - f.t), u = 1 - a / f.life; quad(f.x + f.vx * a, f.y + f.vy * a, Math.max(4, Math.min(f.max, f.v * a) * 1.1), 1, f.c, f.i * u * u); }
     this.upload(this.quads, nf); this.use(p.fx, { uCam: C, uScale: sc, uTime: real }); this.drawQuads(this.quads);
+    this.jets(jets, C, sc, time, .6);
     gl.disable(gl.BLEND);
     gl.bindTexture(gl.TEXTURE_2D, this.scene.tex); gl.generateMipmap(gl.TEXTURE_2D);
 
@@ -214,6 +243,7 @@ export class Renderer {
       this.drawQuads(this.grains);
     }
     gl.blendFunc(gl.ONE, gl.ONE);
+    this.jets(jets, C, scale, time, 0);
     this.use(p.spark, { uCam: C, uScale: scale, uTime: time, uPxWorld: pxw }); this.drawQuads(this.sparks);
     this.upload(this.quads, k); this.use(p.fx, { uCam: C, uScale: scale, uTime: real }); this.drawQuads(this.quads);
     gl.disable(gl.BLEND);
