@@ -191,7 +191,7 @@ gl.addEventListener('pointermove', e => {
   if (pinch && ptr.size >= 2) {
     const [a, b] = [...ptr.values()], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
     cam.x -= (m[0] - pinch.m[0]) / cam.zoom; cam.y += (m[1] - pinch.m[1]) / cam.zoom; pinch.m = m;
-    zoomAt(clamp(pinch.z * d / pinch.d, .08, 6), ...m); cam.tz = cam.zoom; return;
+    zoomAt(clamp(pinch.z * d / pinch.d, minZoom(), 6), ...m); cam.tz = cam.zoom; return;
   }
   st.mouse = [e.clientX, e.clientY];
   const D = st.drag, w = toWorld(e.clientX, e.clientY);
@@ -236,8 +236,9 @@ function launch(D) {
   const v = launchVelocity(D);
   spawn(sim, st.type, { x: D.x, y: D.y, vx: v.vx, vy: v.vy, size, spin: T.hole ? 0 : (Math.random() - .3) * .5 });
 }
+const minZoom = () => Math.min(cam.w, cam.h) / (2.2 * WORLD);   // tutto lo spazio in vista, con un margine
 function zoomAt(z, sx, sy) { const a = toWorld(sx, sy); cam.zoom = z; const b = toWorld(sx, sy); cam.x += a.x - b.x; cam.y += a.y - b.y; }
-gl.addEventListener('wheel', e => { e.preventDefault(); const k = e.deltaMode === 1 ? 20 : 1; cam.tz = clamp(cam.tz * Math.exp(-e.deltaY * k * (e.ctrlKey ? .01 : .0016)), .08, 6); cam.zp = [e.clientX, e.clientY]; }, { passive: false });
+gl.addEventListener('wheel', e => { e.preventDefault(); const k = e.deltaMode === 1 ? 20 : 1; cam.tz = clamp(cam.tz * Math.exp(-e.deltaY * k * (e.ctrlKey ? .01 : .0016)), minZoom(), 6); cam.zp = [e.clientX, e.clientY]; }, { passive: false });
 
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey) { if (e.key.toLowerCase() === 'z') { e.preventDefault(); undo(); } return; }

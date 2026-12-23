@@ -1,7 +1,7 @@
 import * as S from './shaders.js';
 import { WORLD, STAR, DT } from './physics.js';
 
-const WAVE_N = 640, WAVE_C = 270, RC_LEVELS = 5, RC_PX = 3, SPARKS = 8192, BLOOM = 7;
+const WAVE_DX = 10, WAVE_N = Math.round(2 * WORLD / WAVE_DX), WAVE_C = 270, RC_LEVELS = 5, RC_PX = 3, SPARKS = 8192, BLOOM = 7;
 
 export class Renderer {
   constructor(canvas, maxGrains) {
@@ -20,9 +20,9 @@ export class Renderer {
     this.grains = this.instances(maxGrains); this.quads = this.instances(512); this.sparks = this.instances(SPARKS);
     this.settle = 90;
     this.sparks.data.fill(-1e6); this.sparkHead = 0; this.sparkDirty = true;
-    const wf = this.floatWave ? gl.RGBA32F : gl.RGBA16F;
+    const wf = this.floatWave ? gl.RG32F : gl.RG16F;   // due canali bastano: spostamento e velocità
     this.wave = [this.target(WAVE_N, WAVE_N, { fmt: wf }), this.target(WAVE_N, WAVE_N, { fmt: wf })];
-    this.src = this.target(WAVE_N, WAVE_N, {});
+    this.src = this.target(WAVE_N, WAVE_N, { fmt: gl.RG16F });
     this.flashes = []; this.rings = []; this.impulses = [];
     this.scale = 1; this.exposure = 1.2; this.seed = 3.7;
     this.rcKey = this.key = '';
@@ -242,7 +242,7 @@ export class Renderer {
     this.use(p.src, world); this.drawQuads(this.quads);
     this.use(p.mass, world); this.drawQuads(this.grains);   // ogni granello curva lo spazio: le binarie irradiano spirali da sole
     gl.disable(gl.BLEND);
-    const dx = 2 * WORLD / WAVE_N, c2 = (WAVE_C / dx) ** 2;
+    const c2 = (WAVE_C / WAVE_DX) ** 2;
     // a inizio scena il campo si assesta in silenzio, con forte smorzamento
     let n = Math.min(steps, 8); const settle = this.settle > 0; if (settle) { n = 14; this.settle -= n; }
     for (let i = 0; i < n; i++) {

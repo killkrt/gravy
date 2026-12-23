@@ -3,7 +3,7 @@
 //  - contatti: Position Based Dynamics a sottopassi, con attrito e rotazione dei granelli
 //  - corpi: componenti connesse del grafo dei contatti, con identità stabile nel tempo
 
-export const WORLD = 3200;            // semilato del dominio simulato
+export const WORLD = 6400;            // semilato del dominio simulato
 export const DT = 1 / 60;
 export const ROCK = 0, STAR = 1, DUST = 2;   // la polvere di anelli e fasce non urta sé stessa, solo i corpi
 
@@ -58,7 +58,8 @@ export class Sim {
     this.dead = new Uint8Array(max);
     this.body = new Int32Array(max).fill(-1);
 
-    this.head = new Int32Array(GRID * GRID);
+    this.head = new Int32Array(GRID * GRID).fill(-1);
+    this.used = new Int32Array(max); this.nu = 0;   // celle occupate: si azzerano solo quelle, il costo non dipende da WORLD
     this.next = new Int32Array(max);
     const mp = max * 9;
     this.maxPairs = mp;
@@ -296,9 +297,9 @@ export class Sim {
   // ----------------------------------------------------------------- contatti
 
   findPairs(dt) {
-    const { n, x, y, vx, vy, r, mat, head, next, pa, pb, maxPairs } = this;
-    head.fill(-1);
-    let np = 0;
+    const { n, x, y, vx, vy, r, mat, head, next, used, pa, pb, maxPairs } = this;
+    for (let k = 0; k < this.nu; k++) head[used[k]] = -1;
+    let np = 0, nu = 0;
     for (let i = 0; i < n; i++) {
       const gx = ((x[i] + GRID_OFF) / CELL) | 0, gy = ((y[i] + GRID_OFF) / CELL) | 0;
       const X = x[i], Y = y[i], ri = r[i], dust = mat[i] === DUST;
@@ -312,9 +313,9 @@ export class Sim {
           if (d2 < reach * reach && np < maxPairs) { pa[np] = i; pb[np++] = j; }
         }
       }
-      if (gx >= 0 && gy >= 0 && gx < GRID && gy < GRID) { const c = gy * GRID + gx; next[i] = head[c]; head[c] = i; }
+      if (gx >= 0 && gy >= 0 && gx < GRID && gy < GRID) { const c = gy * GRID + gx; next[i] = head[c]; head[c] = i; used[nu++] = c; }
     }
-    this.np = np;
+    this.np = np; this.nu = nu;
   }
 
   _contacts(h, sub) {

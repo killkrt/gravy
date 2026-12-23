@@ -140,7 +140,7 @@ void main(){
             - c.r*4.;
   lap *= .8333;
   vec2 s = texture(uSrc, vUv).rg;
-  vec2 b = min(vUv, 1.-vUv); float edge = 1.-smoothstep(0., .09, min(b.x,b.y));
+  vec2 b = min(vUv, 1.-vUv)/e; float edge = 1.-smoothstep(0., 58., min(b.x,b.y));   // assorbe le onde ai bordi
   float v = c.g + uDt*(uC2*lap - (uDamp+edge*9.)*c.g - 1.1*c.r + s.r) + s.g*uImp;
   float h = c.r + uDt*v;
   o = vec4(clamp(h,-8.,8.), clamp(v,-40.,40.), 0., 1.);
@@ -226,7 +226,7 @@ void main(){
   float halo = textureLod(uScene, ruv, 2.6).a*.7+textureLod(uScene, ruv, 3.8).a*.5;
   c += L*vec3(.10,.20,.24)*smoothstep(.0,.9,halo)*1.1;                // atmosfere
   if(uGrid>.001){
-    vec2 wu = w/(2.*uWorld)+.5, e = vec2(1./640.,0.); float ds = 4.*uWorld/640.;
+    vec2 wu = w/(2.*uWorld)+.5, e = vec2(1./float(textureSize(uWave,0).x),0.); float ds = 4.*uWorld*e.x;
     float hx = texture(uWave,wu+e.xy).r-texture(uWave,wu-e.xy).r, hy = texture(uWave,wu+e.yx).r-texture(uWave,wu-e.yx).r;
     vec2 g = vec2(hx,hy)/ds; float gm = length(g);
     vec2 q = w + g*1500./(1.+gm*34.);
@@ -234,10 +234,14 @@ void main(){
     float fine = (1.-min(min(l.x,l.y),1.))*(1.-smoothstep(.10,.3,max(fw.x,fw.y)));
     vec2 b = q/350., fb = fwidth(b)+1e-5, m = abs(fract(b-.5)-.5)/fb;
     float big = 1.-min(min(m.x,m.y),1.);
-    float s = clamp(gm*42.,0.,1.), in_ = smoothstep(1.,.93,max(abs(w.x),abs(w.y))/uWorld);
+    float s = clamp(gm*42.,0.,1.), in_ = step(max(abs(w.x),abs(w.y)), uWorld);
     vec3 gc = mix(vec3(.022,.048,.050), vec3(.26,.20,.16), s);
     c += gc*(fine*.55+big*.6)*(.35+1.5*s)*uGrid*in_;
   }
+  // confine: oltre questa linea la materia va perduta. Spessori in pixel, così si vede a ogni zoom
+  float bd = (max(abs(w.x),abs(w.y))-uWorld)*uZoom;
+  c *= mix(1., .22, smoothstep(-1.,1.,bd));
+  c += vec3(1.,.36,.17)*(exp(-bd*bd*.35)*.85 + exp(-abs(bd)/(bd<0. ? 30. : 7.))*.055);
   o = vec4(c, 1.);
 }`;
 
@@ -269,7 +273,7 @@ vec3 aces(vec3 x){ // approssimazione RRT+ODT di S. Hill
 }
 void main(){
   vec2 w = uCam+(vUv-.5)*uView, w0 = w;
-  vec2 wu = w/(2.*uWorld)+.5, e = vec2(1.5/640.,0.);
+  vec2 wu = w/(2.*uWorld)+.5, e = vec2(1.5/float(textureSize(uWave,0).x),0.);
   float vt = texture(uWave,wu).g;
   vec2 g = vec2(texture(uWave,wu+e.xy).g-texture(uWave,wu-e.xy).g, texture(uWave,wu+e.yx).g-texture(uWave,wu-e.yx).g)*uWaves;
   float gl = length(g); g *= 1./(1.+gl*.8);
