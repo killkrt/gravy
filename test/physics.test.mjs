@@ -29,6 +29,26 @@ CASES.albero = () => {
   }
   ok(e / c < 0.01, `errore Barnes-Hut contro somma diretta ${(100 * e / c).toFixed(3)}%`);
 };
+CASES.campo = () => {
+  const s = mk(); loadScene(s, 'orizzonte'); for (let i = 0; i < 30; i++) s.step();
+  const N = 400, pts = new Float64Array(N * 2), g = new Float64Array(N * 2);
+  for (let i = 0; i < N * 2; i++) pts[i] = (s.random() - .5) * 2600;
+  s.field(pts, g, N);
+  let e = 0, c = 0;
+  for (let p = 0; p < N; p++) {
+    let gx = 0, gy = 0;
+    const add = (x, y, m, s2) => { const dx = x - pts[p * 2], dy = y - pts[p * 2 + 1], k = m / (dx * dx + dy * dy + s2) ** 1.5; gx += dx * k; gy += dy * k; };
+    for (let j = 0; j < s.n; j++) add(s.x[j], s.y[j], s.m[j], 6);
+    for (const h of s.holes) add(h.x, h.y, h.m, h.R * h.R * .3);
+    e += Math.hypot(gx - g[p * 2], gy - g[p * 2 + 1]); c += Math.hypot(gx, gy);
+  }
+  ok(e / c < 0.01, `campo: errore contro somma diretta ${(100 * e / c).toFixed(3)}%`);
+  // guardare il campo non deve cambiare la simulazione
+  const run = look => { const q = mk(); loadScene(q, 'orizzonte'); for (let i = 0; i < 60; i++) { if (look) q.field(pts, g, N, -.01); q.step(); } return q; };
+  const A = run(false), B = run(true);
+  let same = A.n === B.n; for (let i = 0; i < A.n; i++) if (A.x[i] !== B.x[i] || A.y[i] !== B.y[i]) same = false;
+  ok(same, 'campo: la lettura non altera la simulazione');
+};
 CASES.rotazione = () => {
   const s = mk(), b = spawn(s, 'roccioso', { x: 0, y: 0, spin: 0.5 }), l0 = L(s);
   for (let i = 0; i < 900; i++) s.step();

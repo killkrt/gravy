@@ -16,7 +16,7 @@ try { R = new Renderer($('gl'), sim.max); } catch (e) { console.error(e); $('fai
 const cam = { x: 0, y: 0, zoom: 1, tz: 1, w: 1, h: 1, follow: null };
 const st = {
   scene: 'sistema', tool: 'select', type: 'roccioso', size: {}, orbit: true, power: 1, force: 1,
-  playing: true, speed: 1, slow: 1, grid: true, trails: true, sel: null, hover: null, mouse: null, drag: null, shake: 0,
+  playing: true, speed: 1, slow: 1, grid: true, trails: true, field: false, sel: null, hover: null, mouse: null, drag: null, shake: 0,
 };
 for (const k in TYPES) st.size[k] = TYPES[k].def;
 const history = [];
@@ -43,7 +43,7 @@ const TOOLS = [['select', 'Seleziona', '1'], ['create', 'Crea', '2'], ['slice', 
 $('tools').innerHTML = TOOLS.map(([k, l, n]) => `<button data-tool="${k}" title="${l} (${n})">${svg(k)}${l}</button>`).join('');
 $('scenes').innerHTML = Object.entries(SCENES).map(([k, s]) => `<button data-scene="${k}">${s.label}<small>${s.hint}</small></button>`).join('');
 $('keys').innerHTML = [['Trascina il vuoto', 'sposta la vista'], ['Rotella o pizzico', 'zoom'], ['Tasto destro', 'sposta la vista con ogni strumento'], ['Trascina un corpo', 'lo riposiziona'],
-  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T', 'griglia, scie'], ['C', 'nasconde i pannelli']]
+  ['Trascina la freccia', 'cambia il vettore velocità'], ['Spazio', 'pausa'], ['Virgola, punto', 'rallenta, accelera'], ['1 2 3 4', 'strumenti'], ['F', 'segue il corpo selezionato'], ['Canc', 'elimina'], ['Z', 'annulla'], ['R', 'ricomincia'], ['G, T, V', 'griglia, scie, campo delle forze'], ['C', 'nasconde i pannelli']]
   .map(([a, b]) => `<dt>${a}</dt><dd>${b}</dd>`).join('');
 
 const fill = el => el.style.setProperty('--p', (100 * (el.value - el.min) / (el.max - el.min)) + '%');
@@ -90,6 +90,7 @@ $('scenes').onclick = e => { const b = e.target.closest('button'); if (b) { load
 const toggle = (id, k) => { st[k] = !st[k]; $(id).setAttribute('aria-pressed', st[k]); };
 $('gridBtn').onclick = () => toggle('gridBtn', 'grid');
 $('trailBtn').onclick = () => toggle('trailBtn', 'trails');
+$('fieldBtn').onclick = () => { toggle('fieldBtn', 'field'); if (st.field) hint('Le frecce indicano dove tira la gravità: più sono lunghe e calde, più è intensa (scala logaritmica).'); };
 $('restart').onclick = () => load(st.scene);
 $('undo').onclick = undo;
 
@@ -245,7 +246,7 @@ addEventListener('keydown', e => {
   if (t) setTool(t[0]);
   else if (k === ' ') { e.preventDefault(); if (!e.repeat) setPlaying(!st.playing); }
   else if (k === ',') setSpeed(Math.log2(st.speed) - .5); else if (k === '.') setSpeed(Math.log2(st.speed) + .5);
-  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'h') $('helpBtn').click();
+  else if (k === 'z') undo(); else if (k === 'r') load(st.scene); else if (k === 'g') $('gridBtn').click(); else if (k === 't') $('trailBtn').click(); else if (k === 'v') $('fieldBtn').click(); else if (k === 'h') $('helpBtn').click();
   else if (k === 'f') act('follow'); else if (k === 'delete' || k === 'backspace') act('delete');
   else if (k === 'c') for (const q of document.querySelectorAll('header,#view,footer')) q.hidden = !q.hidden;
   else if (k === 'escape') { select(null); menu($('sceneBtn'), $('scenes'), false); menu($('helpBtn'), $('help'), false); setTool('select'); }
@@ -273,9 +274,50 @@ function arrow(x0, y0, x1, y1, handle) {
 }
 function label(t, x, y) { ctx.font = '500 15px Jost,Futura,sans-serif'; ctx.textAlign = 'center'; ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(3,6,6,.7)'; ctx.strokeText(t, x, y); ctx.fillStyle = `rgb(${INK})`; ctx.fillText(t, x, y); }
 
+// Campo delle forze: accelerazione di gravità su un reticolo a passo fisso in pixel, ancorato al mondo.
+// L'intensità copre vari ordini di grandezza, quindi lunghezza e colore seguono il logaritmo.
+const FIELD = { gap: 44, min: .2, max: 800, soft2: 36, bins: 10, pts: new Float64Array(0), g: null };
+const FIELD_INK = Array.from({ length: FIELD.bins }, (_, i) => {
+  const t = i / (FIELD.bins - 1), [a, b, u] = t < .5 ? [[126, 178, 196], [243, 236, 225], t * 2] : [[243, 236, 225], [255, 138, 102], t * 2 - 1];
+  return `rgba(${a.map((v, k) => Math.round(v + (b[k] - v) * u))},${(.4 + .55 * t).toFixed(2)})`;
+});
+function drawField() {
+  const { gap, min, max, bins } = FIELD, step = gap / cam.zoom, lead = (alpha - 1) * DT;
+  const a = toWorld(0, cam.h), b = toWorld(cam.w, 0);
+  const i0 = Math.floor(a.x / step), i1 = Math.ceil(b.x / step), j0 = Math.floor(a.y / step), j1 = Math.ceil(b.y / step);
+  const cap = (i1 - i0 + 1) * (j1 - j0 + 1) * 2;
+  if (FIELD.pts.length < cap) { FIELD.pts = new Float64Array(cap); FIELD.g = new Float64Array(cap); }
+  const { pts, g } = FIELD;
+  // le scritte senza sfondo restano leggibili: niente frecce lì sotto
+  const text = [document.querySelector('header'), $('view'), $('hint')].filter(e => !e.hidden && !e.classList.contains('off')).map(e => e.getBoundingClientRect());
+  let n = 0;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+    const x = i * step, y = j * step, [sx, sy] = toScreen(x, y);
+    if (text.some(r => sx > r.left - 14 && sx < r.right + 14 && sy > r.top - 14 && sy < r.bottom + 14)) continue;
+    if (sim.holes.some(h => Math.hypot(h.x - x, h.y - y) < h.R)) continue;   // oltre l'orizzonte non c'è nulla da mostrare
+    pts[n * 2] = x; pts[n * 2 + 1] = y; n++;
+  }
+  sim.field(pts, g, n, lead, FIELD.soft2);
+  const paths = Array.from({ length: bins }, () => new Path2D());
+  for (let k = 0; k < n; k++) {
+    const gx = g[k * 2], gy = g[k * 2 + 1], m = Math.hypot(gx, gy);
+    if (m < min) continue;
+    const t = Math.min(1, Math.log(m / min) / Math.log(max / min)), l = 3 + 14 * t, c = gx / m, s = -gy / m, q = 2.5 + 3 * t;
+    const [x, y] = toScreen(pts[k * 2], pts[k * 2 + 1]), hx = x + c * l, hy = y + s * l, p = paths[Math.min(bins - 1, (t * bins) | 0)];
+    p.moveTo(x - c * l, y - s * l); p.lineTo(hx, hy);
+    p.moveTo(hx - (c - s * .7) * q, hy - (s + c * .7) * q); p.lineTo(hx, hy); p.lineTo(hx - (c + s * .7) * q, hy - (s - c * .7) * q);
+  }
+  ctx.lineJoin = 'round';
+  // bordo scuro sotto ogni freccia, per leggerle anche sopra le stelle
+  ctx.lineWidth = 3.4; ctx.strokeStyle = 'rgba(3,6,6,.45)'; for (const p of paths) ctx.stroke(p);
+  ctx.lineWidth = 1.4; paths.forEach((p, i) => { ctx.strokeStyle = FIELD_INK[i]; ctx.stroke(p); });
+  ctx.lineJoin = 'miter';
+}
+
 function overlay(frame) {
   const d = Math.min(devicePixelRatio || 1, 2);
   ctx.setTransform(d, 0, 0, d, 0, 0); ctx.clearRect(0, 0, cam.w, cam.h); ctx.lineCap = 'round';
+  if (st.field) drawField();
   if (st.trails) for (const b of sim.bodies) {
     if (b !== st.sel && (b.count < 55 || sim.time - b.born < 1.5 && sim.time > 2 || sim.holes.some(h => Math.hypot(h.x - b.x, h.y - b.y) < h.R * 6))) continue;
     const t = b.trail, n = t.length / 2; if (n < 4) continue;

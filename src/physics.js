@@ -13,6 +13,7 @@ const GRID_OFF = WORLD + 100;
 const LEAF = 12;
 const INV_THETA = 1.7;
 const SOFT2 = 6;
+const HOLE_SOFT = 0.3;                // ammorbidimento dei buchi neri, in unità di R²
 const SUB = 4;
 const HEAT_PER_V2 = 5.2e-5;
 const V_MAX = 1500;
@@ -195,22 +196,58 @@ export class Sim {
     return id;
   }
 
+  // albero sui granelli spostati di `lead` secondi lungo la loro velocità
+  _tree(lead) {
+    const { n, gx: x, gy: y, m, ord, sx, sy, sm } = this;
+    this.nn = 0;
+    if (!n) return;
+    let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+    for (let i = 0; i < n; i++) {
+      x[i] = this.x[i] + this.vx[i] * lead; y[i] = this.y[i] + this.vy[i] * lead;
+      ord[i] = i;
+      if (x[i] < x0) x0 = x[i]; if (x[i] > x1) x1 = x[i];
+      if (y[i] < y0) y0 = y[i]; if (y[i] > y1) y1 = y[i];
+    }
+    this._build(0, n, (x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) / 2 + 1, 0);
+    for (let k = 0; k < n; k++) { const i = ord[k]; sx[k] = x[i]; sy[k] = y[i]; sm[k] = m[i]; }
+  }
+
+  // Accelerazione di gravità in `count` punti: pts = [x, y, ...] -> out = [gx, gy, ...].
+  // Non tocca lo stato della simulazione; `soft2` ammorbidisce i singoli granelli.
+  field(pts, out, count, lead = 0, soft2 = SOFT2) {
+    this._tree(lead);
+    const { nn, sx, sy, sm, tx, ty, tm, tq, ts, tskip, t0, t1, holes } = this;
+    for (let p = 0; p < count; p++) {
+      const X = pts[p * 2], Y = pts[p * 2 + 1];
+      let gx = 0, gy = 0, k = 0;
+      while (k < nn) {
+        const dx = tx[k] - X, dy = ty[k] - Y, d2 = dx * dx + dy * dy, reach = ts[k] * INV_THETA;
+        if (d2 > reach * reach) {
+          const i2 = 1 / (d2 + soft2), i3 = tm[k] * i2 * Math.sqrt(i2) * (1 + tq[k] * i2);
+          gx += dx * i3; gy += dy * i3;
+          k = tskip[k];
+        } else {
+          if (t0[k] >= 0) for (let j = t0[k], je = t1[k]; j < je; j++) {
+            const ex = sx[j] - X, ey = sy[j] - Y, i2 = 1 / (ex * ex + ey * ey + soft2), i3 = sm[j] * i2 * Math.sqrt(i2);
+            gx += ex * i3; gy += ey * i3;
+          }
+          k++;
+        }
+      }
+      for (const h of holes) {
+        const dx = h.x + h.vx * lead - X, dy = h.y + h.vy * lead - Y, i2 = 1 / (dx * dx + dy * dy + h.R * h.R * HOLE_SOFT), i3 = h.m * i2 * Math.sqrt(i2);
+        gx += dx * i3; gy += dy * i3;
+      }
+      out[p * 2] = gx; out[p * 2 + 1] = gy;
+    }
+  }
+
   gravity(lead = 0) {
     const { n, gx: x, gy: y, m, tq, ax, ay, ord, sx, sy, sm, tx, ty, tm, ts, tl, tskip, t0, t1, near, holes } = this;
-    for (let i = 0; i < n; i++) { x[i] = this.x[i] + this.vx[i] * lead; y[i] = this.y[i] + this.vy[i] * lead; }
     for (const h of holes) { h.ax = 0; h.ay = 0; }
+    this._tree(lead);
     if (n) {
-      let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
-      for (let i = 0; i < n; i++) {
-        ord[i] = i;
-        if (x[i] < x0) x0 = x[i]; if (x[i] > x1) x1 = x[i];
-        if (y[i] < y0) y0 = y[i]; if (y[i] > y1) y1 = y[i];
-      }
-      this.nn = 0;
-      this._build(0, n, (x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) / 2 + 1, 0);
       const nn = this.nn;
-      for (let k = 0; k < n; k++) { const i = ord[k]; sx[k] = x[i]; sy[k] = y[i]; sm[k] = m[i]; }
-
       for (let L = 0; L < nn; L++) {
         if (t0[L] < 0) continue;
         const lx = tx[L], ly = ty[L], lr = tl[L];
@@ -243,7 +280,7 @@ export class Sim {
     for (let i = 0; i < n; i++) { FX += m[i] * ax[i]; FY += m[i] * ay[i]; MM += m[i]; }
     if (MM) { FX /= MM; FY /= MM; for (let i = 0; i < n; i++) { ax[i] -= FX; ay[i] -= FY; } }
     for (const h of holes) {
-      const s2 = h.R * h.R * 0.3;
+      const s2 = h.R * h.R * HOLE_SOFT;
       for (let i = 0; i < n; i++) {
         const dx = h.x - x[i], dy = h.y - y[i], i2 = 1 / (dx * dx + dy * dy + s2), k = i2 * Math.sqrt(i2);
         ax[i] += dx * k * h.m; ay[i] += dy * k * h.m;
