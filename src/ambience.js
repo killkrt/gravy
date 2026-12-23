@@ -4,8 +4,10 @@
 //  - voci: i corpi più grandi tengono una nota ciascuno, grave se sono pesanti. L'orbita la modula: il volume
 //    cresce e cala a ogni giro, l'intonazione oscilla per effetto Doppler, il timbro si apre quando il corpo accelera
 //  - campane: un rintocco soffice quando un corpo passa in cima alla propria orbita
+//  - onde gravitazionali: piegano tutto l'insieme e vi risvegliano un basso frattale (ripple.js)
 // Tutto nella pentatonica minore di La, la stessa degli effetti: qualunque insieme di corpi resta consonante.
 import { clamp } from './physics.js';
+import { Ripple } from './ripple.js';
 
 const STEPS = [0, 3, 5, 7, 10], SLOTS = 6;
 const EVERY = .1;                       // secondi fra due aggiornamenti dei parametri
@@ -22,8 +24,8 @@ export class Ambience {
     const ir = c.createBuffer(2, Math.round(sr * 7), sr);
     for (let ch = 0; ch < 2; ch++) { const d = ir.getChannelData(ch); let l = 0; for (let i = 0; i < d.length; i++) { const u = i / d.length; l += (R() * 2 - 1 - l) * (.3 - .26 * u); d[i] = l * Math.min(1, u * 60) * (1 - u) ** 2.6; } }
     const rev = c.createConvolver(); rev.buffer = ir; this.send = gain(.16);
-    this.dry = gain(.55); this.send.connect(rev); rev.connect(this.gain); this.dry.connect(this.gain);
-    this.gain.connect(filt('highpass', 45)).connect(filt('lowpass', 1700)).connect(out);
+    this.dry = gain(.55); this.send.connect(rev); this.ripple = new Ripple(c, this.send);
+    const mix = filt('highpass', 45); rev.connect(mix); this.dry.connect(mix); mix.connect(filt('lowpass', 1700)).connect(this.ripple.input); this.ripple.output.connect(this.gain).connect(out);
     // timbro morbido, fra un organo lontano e una corda sfregata
     this.wave = c.createPeriodicWave(new Float32Array(8), Float32Array.from([0, 1, .42, .2, .11, .05, .03, .015]));
     const lfo = (hz, depth, param) => { const o = c.createOscillator(); o.frequency.value = hz; o.connect(gain(depth)).connect(param); o.start(c.currentTime); };
@@ -58,8 +60,9 @@ export class Ambience {
     return d;
   }
 
-  // view: inquadratura; world: { bodies, holes, flow } con flow = velocità del tempo, 0 in pausa
+  // view: inquadratura; world: { bodies, holes, flow, waves } con flow = velocità del tempo, 0 in pausa
   frame(view, world, dt) {
+    this.ripple.frame(world.waves, this.flow, dt);
     this.wait -= dt; if (this.wait > 0) return;
     const step = EVERY - this.wait; this.wait = EVERY;
     const t = this.ctx.currentTime, to = (p, v, tau) => p.setTargetAtTime(v, t, tau);

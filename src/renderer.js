@@ -2,6 +2,7 @@ import * as S from './shaders.js';
 import { WORLD, STAR, DUST, DT } from './physics.js';
 
 const WAVE_DX = 10, WAVE_N = Math.round(2 * WORLD / WAVE_DX), WAVE_C = 270, RC_LEVELS = 5, RC_PX = 3, SPARKS = 8192, BLOOM = 7;
+const EAR_W = 8, EAR_H = 5;       // punti in cui si ascoltano le onde
 
 export class Renderer {
   constructor(canvas, maxGrains) {
@@ -14,7 +15,7 @@ export class Renderer {
     this.p = {
       scene: P(S.SCENE_VS, S.SCENE_FS), grain: P(S.GRAIN_VS_MAIN, S.GRAIN_FS), rc: P(S.FULL_VS, S.RC_FS), gather: P(S.FULL_VS, S.GATHER_FS),
       wave: P(S.FULL_VS, S.WAVE_FS), src: P(S.QUAD_VS, S.SRC_FS), fx: P(S.QUAD_VS, S.FX_FS), spark: P(S.SPARK_VS, S.SPARK_FS),
-      nebula: P(S.FULL_VS, S.NEBULA_FS), bg: P(S.FULL_VS, S.BG_FS), down: P(S.FULL_VS, S.DOWN_FS), up: P(S.FULL_VS, S.UP_FS), mass: P(S.MASS_VS, S.MASS_FS), zero: P(S.FULL_VS, S.ZERO_FS), final: P(S.FULL_VS, S.FINAL_FS),
+      nebula: P(S.FULL_VS, S.NEBULA_FS), bg: P(S.FULL_VS, S.BG_FS), down: P(S.FULL_VS, S.DOWN_FS), up: P(S.FULL_VS, S.UP_FS), mass: P(S.MASS_VS, S.MASS_FS), ear: P(S.FULL_VS, S.EAR_FS), zero: P(S.FULL_VS, S.ZERO_FS), final: P(S.FULL_VS, S.FINAL_FS),
     };
     this.empty = gl.createVertexArray();
     this.grains = this.instances(maxGrains); this.quads = this.instances(512); this.sparks = this.instances(SPARKS);
@@ -24,6 +25,10 @@ export class Renderer {
     this.wave = [this.target(WAVE_N, WAVE_N, { fmt: wf }), this.target(WAVE_N, WAVE_N, { fmt: wf })];
     this.src = this.target(WAVE_N, WAVE_N, { fmt: gl.RG16F });
     this.flashes = []; this.rings = []; this.impulses = [];
+    // le onde vivono sulla GPU: per farle sentire si rileggono pochi punti, senza mai fermarsi ad aspettarli
+    this.ear = this.target(EAR_W, EAR_H, {}); this.earBuf = gl.createBuffer(); this.earSync = null;
+    this.heard = new Float32Array(EAR_W * EAR_H * 4);     // per punto: oscillazione, increspatura, 0, 1; righe dal basso
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.earBuf); gl.bufferData(gl.PIXEL_PACK_BUFFER, this.heard.byteLength, gl.STREAM_COPY); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);   // con STREAM_READ Chrome riempie la console di avvisi, a parità di tempo
     this.scale = 1; this.exposure = 1.2; this.seed = 3.7;
     this.rcKey = this.key = '';
   }
@@ -157,7 +162,7 @@ export class Renderer {
     if (this.sparkDirty) { this.upload(this.sparks, SPARKS); this.sparkDirty = false; }
     const holes = sim.holes.map(h => [h.px + (h.x - h.px) * alpha, h.py + (h.y - h.py) * alpha, h.R, h]);
 
-    this.waves(sim, steps);
+    this.waves(sim, steps); this.listen(C, view);
 
     // 1. emissione e densità
     const texel = this.rcPx / cam.zoom, ext = [RW * texel, RH * texel], rcScale = [view[0] / ext[0], view[1] / ext[1]];
@@ -224,6 +229,26 @@ export class Renderer {
     this.to(null, W, H);
     this.use(p.final, { uHdr: this.hdr.tex, uBloom: this.bloom[0].tex, uWave: this.wave[0].tex, uCam: C, uView: view, uWorld: WORLD, uTime: real, uExposure: this.exposure, uHole: hu, uHoles: Math.min(4, holes.length), uWaves: waves });
     this.full();
+  }
+
+  // Lettura asincrona: si ritira il risultato precedente quando è pronto (uno o due fotogrammi dopo) e se ne chiede un altro.
+  listen(C, view) {
+    const gl = this.gl;
+    if (this.earSync) {
+      if (gl.getSyncParameter(this.earSync, gl.SYNC_STATUS) !== gl.SIGNALED) return;
+      gl.deleteSync(this.earSync); this.earSync = null;
+      gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.earBuf); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, this.heard); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    }
+    this.to(this.ear); this.use(this.p.ear, { uWave: this.wave[0].tex, uCam: C, uView: view, uWorld: WORLD }); this.full();
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, this.earBuf); gl.readPixels(0, 0, EAR_W, EAR_H, gl.RGBA, gl.FLOAT, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    this.earSync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
+  }
+
+  // ciò che serve al suono: oscillazione a sinistra e a destra dello schermo, increspatura media
+  hear() {
+    const h = this.heard, at = x => h[((EAR_H >> 1) * EAR_W + x) * 4]; let a = 0, b = 0;
+    for (let i = 0; i < h.length; i += 4) { a += h[i] ** 2; b += h[i + 1] ** 2; }
+    return { left: at(1), right: at(EAR_W - 2), stir: Math.sqrt(b / (EAR_W * EAR_H)) + .12 * Math.sqrt(a / (EAR_W * EAR_H)) };
   }
 
   waves(sim, steps) {

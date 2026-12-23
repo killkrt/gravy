@@ -454,7 +454,7 @@ function tick(now, forced) {
     alpha = clamp(acc / DT, 0, 1);
   }
   const time = sim.time - (1 - alpha) * DT;
-  sound.frame({ x: cam.x, y: cam.y, zoom: cam.zoom, w: cam.w, h: cam.h }, real, { bodies: sim.bodies, holes: sim.holes, flow: st.playing ? st.speed : 0 });
+  sound.frame({ x: cam.x, y: cam.y, zoom: cam.zoom, w: cam.w, h: cam.h }, real, { bodies: sim.bodies, holes: sim.holes, flow: st.playing ? st.speed : 0, waves: R.hear() });
   // all'avvio i granelli si assestano: le loro scintille non fanno rumore
   for (const e of sim.events) { R.event(e, time); if (e.type !== 'spark' || sim.time > 1.2) sound.event(e); }
   sim.events.length = 0;

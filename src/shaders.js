@@ -145,6 +145,14 @@ void main(){
   float h = c.r + uDt*v;
   o = vec4(clamp(h,-8.,8.), clamp(v,-40.,40.), 0., 1.);
 }`;
+// ascolto: quanto oscilla lo spazio (con segno) e quanto si increspa, nei punti di una griglia rada stesa sull'inquadratura
+export const EAR_FS = HEAD + `
+in vec2 vUv; uniform sampler2D uWave; uniform vec2 uCam, uView; uniform float uWorld; out vec4 o;
+void main(){
+  vec2 u = (uCam+(vUv-.5)*uView)/(2.*uWorld)+.5, e = vec2(1.5/float(textureSize(uWave,0).x),0.);
+  vec2 g = vec2(texture(uWave,u+e.xy).g-texture(uWave,u-e.xy).g, texture(uWave,u+e.yx).g-texture(uWave,u-e.yx).g);
+  o = vec4(texture(uWave,u).g, length(g), 0., 1.);
+}`;
 // quad generico in coordinate mondo: aA = x, y, raggio, tipo    aB = rgb, parametro
 export const QUAD_VS = HEAD + `
 layout(location=0) in vec4 aA; layout(location=1) in vec4 aB;

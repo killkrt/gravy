@@ -16,6 +16,7 @@ In italiano e in inglese: all'inizio segue la lingua del browser, poi si cambia 
 | `src/scenes.js` | tipi di massa e scenari |
 | `src/shaders.js` | radiance cascades, onde gravitazionali, granelli, lente dei buchi neri, bloom, tono |
 | `src/renderer.js` | catena di rendering WebGL 2 |
+| `src/ripple.js` | onde gravitazionali nel sottofondo: intonazione piegata e basso frattale, guidati dal campo in vista |
 | `src/ambience.js` | sottofondo generativo: bordone, vento e una voce per ciascun corpo grande, modulata dalla sua orbita |
 | `src/i18n.js` | versione inglese dei testi (l'italiano, scritto nel codice, fa da chiave) e cambio di lingua |
 | `src/audio.js` | effetti sonori sintetizzati con Web Audio |
